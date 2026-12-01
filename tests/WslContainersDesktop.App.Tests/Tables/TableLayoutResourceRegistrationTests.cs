@@ -133,7 +133,7 @@ public sealed class TableLayoutResourceRegistrationTests
         var launchedBody = ExtractMethodBody(sourceText, "protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)");
         var registrationCallCount = CountOccurrences(sourceText, expectedCall);
         var registrationCallIndex = launchedBody.IndexOf(expectedCall, StringComparison.Ordinal);
-        var mainWindowCreationIndex = launchedBody.IndexOf("new MainWindow()", StringComparison.Ordinal);
+        var mainWindowCreationIndex = launchedBody.IndexOf("new MainWindow(", StringComparison.Ordinal);
 
         // Assert
         Assert.AreEqual(1, registrationCallCount, "Expected a single registration call in App.xaml.cs.");

@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-using WslContainersDesktop_App.ViewModels;
+using WslContainersDesktop_App.State;
 
 namespace WslContainersDesktop_App.Windows;
 
@@ -9,10 +9,8 @@ namespace WslContainersDesktop_App.Windows;
 /// LogsWindow/ShellWindowの単一インスタンス生成・再利用を担うDIのSingletonサービス。
 /// </summary>
 /// <remarks>
-/// ContainersPageはFrame.Navigateのたびに作り直されるため、ウィンドウ参照をページの
-/// フィールドとして保持すると、ページを離れて戻ってきた際に追跡が切れてしまう。
-/// このクラスをDIのSingletonとして登録し、アプリ全体で寿命を共有することで、
-/// どのタイミングでContainersPageに遷移してもポップアウトウィンドウの状態を維持できる。
+/// routeのmounted UIから独立したsingletonとしてポップアウト参照を保持する。
+/// 全Windowの最後のCloseだけは、共有ownerをcancel/joinしてからnative Windowを閉じる。
 /// 生成/再利用/Closed後の再生成ロジック本体は<see cref="SingleInstanceWindowOpener{TWindow}"/>に
 /// 委譲しており、そちらは独立してMSTestで検証済みのため、本クラス自体は薄い合成のみを行う。
 /// </remarks>
@@ -20,18 +18,33 @@ public sealed class ContainerAuxiliaryWindowManager
 {
     private readonly SingleInstanceWindowOpener<LogsWindow> _logsWindowOpener;
     private readonly SingleInstanceWindowOpener<ShellWindow> _shellWindowOpener;
-    private readonly ContainersViewModel _viewModel;
+    private readonly ContainerLogsRuntime _logs;
+    private readonly ContainerShellRuntime _shell;
+    private readonly ApplicationWindowLifetime _lifetime;
 
-    public ContainerAuxiliaryWindowManager(ContainersViewModel viewModel)
+    /// <summary>Shares the same log and exec owners across page recreation and popouts.</summary>
+    public ContainerAuxiliaryWindowManager(ContainerLogsRuntime logs, ContainerShellRuntime shell, ApplicationWindowLifetime lifetime)
     {
-        _viewModel = viewModel;
+        _logs = logs;
+        _shell = shell;
+        _lifetime = lifetime;
         _logsWindowOpener = new SingleInstanceWindowOpener<LogsWindow>(
-            createWindow: () => new LogsWindow(viewModel),
+            createWindow: () =>
+            {
+                var window = new LogsWindow(logs, requestClose: lifetime.RequestCloseAsync);
+                lifetime.Register(window, window.ReleaseUi);
+                return window;
+            },
             activateWindow: window => window.Activate(),
             registerClosedHandler: (window, onClosed) => window.Closed += (_, _) => onClosed());
 
         _shellWindowOpener = new SingleInstanceWindowOpener<ShellWindow>(
-            createWindow: () => new ShellWindow(viewModel),
+            createWindow: () =>
+            {
+                var window = new ShellWindow(shell, requestClose: lifetime.RequestCloseAsync);
+                lifetime.Register(window, window.ReleaseUi);
+                return window;
+            },
             activateWindow: window => window.Activate(),
             registerClosedHandler: (window, onClosed) => window.Closed += (_, _) => onClosed());
     }
@@ -42,8 +55,9 @@ public sealed class ContainerAuxiliaryWindowManager
     /// </summary>
     public void ShowLogsWindow()
     {
+        if (_lifetime.IsShuttingDown || _logs.IsShuttingDown) return;
         _logsWindowOpener.ShowOrActivate();
-        _viewModel.HideLogPanel();
+        _logs.Store.Dispatch(new ContainerLogsAction.VisibilityChanged(false));
     }
 
     /// <summary>
@@ -52,7 +66,8 @@ public sealed class ContainerAuxiliaryWindowManager
     /// </summary>
     public void ShowShellWindow()
     {
+        if (_lifetime.IsShuttingDown || _shell.IsShuttingDown) return;
         _shellWindowOpener.ShowOrActivate();
-        _viewModel.HideShellPanel();
+        _shell.Store.Dispatch(new ContainerShellAction.VisibilityChanged(false));
     }
 }

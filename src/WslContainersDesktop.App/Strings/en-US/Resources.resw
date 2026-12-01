@@ -654,4 +654,14 @@
   <data name="AppDescription" xml:space="preserve">
     <value>Hakonexa - WSL Containers Manager</value>
   </data>
+  <data name="ShutdownErrorDialog_Title" xml:space="preserve">
+    <value>Background operations reported errors</value>
+  </data>
+  <data name="ShutdownErrorDialog_Message" xml:space="preserve">
+    <value>Background operations have finished, but errors occurred while closing:
+{0}</value>
+  </data>
+  <data name="ShutdownErrorDialog_CloseButtonText" xml:space="preserve">
+    <value>Close</value>
+  </data>
 </root>

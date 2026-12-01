@@ -35,6 +35,8 @@
 
   <ItemGroup>
     <Content Remove="Assets\**" />
+    <Content Include="..\..\src\WslContainersDesktop.App\Assets\AppIcon.ico"
+             Link="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

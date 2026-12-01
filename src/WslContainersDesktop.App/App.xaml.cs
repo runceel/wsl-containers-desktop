@@ -1,11 +1,14 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+﻿using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Reactor;
+using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Data;
-using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Navigation;
+using Microsoft.UI.Xaml.Automation;
+using Windows.ApplicationModel;
+using Windows.ApplicationModel.Resources;
 using WslContainersDesktop.Application.Ports;
 using WslContainersDesktop.Application.Services;
 using WslContainersDesktop.Infrastructure.Cli;
@@ -13,8 +16,12 @@ using WslContainersDesktop.Infrastructure.Clients;
 using WslContainersDesktop.Infrastructure.Settings;
 using WslContainersDesktop.Infrastructure.Wsl;
 using WslContainersDesktop_App.Tables;
-using WslContainersDesktop_App.ViewModels;
+using WslContainersDesktop_App.State;
+using WslContainersDesktop_App.Dispatching;
 using WslContainersDesktop_App.Windows;
+using WslContainersDesktop_App.Components;
+using WslContainersDesktop_App.Hosting;
+using WslContainersDesktop_App.Navigation;
 
 // To learn more about WinUI, the WinUI project structure,
 // and more about our project templates, see: http://aka.ms/winui-project-info.
@@ -29,10 +36,7 @@ public partial class App : Application
     private Window? _window;
 
     /// <summary>
-    /// Composition Root（<see href="../../docs/adr/0010-adopt-di-container-for-presentation.md">ADR-0010</see>）
-    /// が構築したサービスプロバイダー。<c>Frame.Navigate(Type)</c>ベースの遷移ではページが
-    /// パラメーターレスコンストラクタを要求されるため、ページ側からこのプロパティ経由で
-    /// 依存を解決する。
+    /// Gets the shared services assembled by the application composition root.
     /// </summary>
     public IServiceProvider Services { get; }
 
@@ -75,18 +79,28 @@ public partial class App : Application
         services.AddSingleton<IWslResourceLimitsStore, WslConfigResourceLimitsStore>();
         services.AddSingleton<ISettingsService, SettingsService>();
 
-        // トップレベルページのViewModelはNavigationViewModelと同様、アプリケーション
-        // ライフタイムで1インスタンスとする。
-        services.AddSingleton<NavigationViewModel>();
-        services.AddSingleton<DashboardViewModel>();
-        services.AddSingleton<ContainersViewModel>();
-        services.AddSingleton<ImagesViewModel>();
-        services.AddSingleton<VolumesViewModel>();
-        services.AddSingleton<NetworksViewModel>();
-        services.AddSingleton<SettingsViewModel>();
+        services.AddSingleton<NavigationSession>();
+        services.AddSingleton<DashboardRuntime>();
+        services.AddSingleton<ContainerListRuntime>();
+        services.AddSingleton<ContainerDetailsRuntime>();
+        services.AddSingleton<ContainerLogsRuntime>();
+        services.AddSingleton<ContainerShellRuntime>();
+        services.AddSingleton<ImagesRuntime>();
+        services.AddSingleton<VolumesRuntime>();
+        services.AddSingleton<NetworksRuntime>();
+        services.AddSingleton<SettingsRuntime>();
+        services.AddSingleton(provider => new ApplicationWindowLifetime(() => Task.WhenAll(
+            provider.GetRequiredService<DashboardRuntime>().ShutdownAsync(),
+            provider.GetRequiredService<ContainerListRuntime>().ShutdownAsync(),
+            provider.GetRequiredService<ContainerDetailsRuntime>().ShutdownAsync(),
+            provider.GetRequiredService<ContainerLogsRuntime>().ShutdownAsync(),
+            provider.GetRequiredService<ContainerShellRuntime>().ShutdownAsync(),
+            provider.GetRequiredService<ImagesRuntime>().ShutdownAsync(),
+            provider.GetRequiredService<VolumesRuntime>().ShutdownAsync(),
+            provider.GetRequiredService<NetworksRuntime>().ShutdownAsync(),
+            provider.GetRequiredService<SettingsRuntime>().ShutdownAsync()), ReportShutdownFailureAsync, ReportShutdownFallback));
 
-        // Logs/Shellパネルのポップアウトウィンドウは、ContainersPageがNavigateのたびに
-        // 作り直されても状態を維持できるよう、アプリケーションライフタイムのSingletonとする。
+        // Popout ownership outlives mounted screen interop.
         services.AddSingleton<ContainerAuxiliaryWindowManager>();
 
         return services.BuildServiceProvider();
@@ -99,7 +113,69 @@ public partial class App : Application
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
         TableColumnLayoutCatalog.RegisterResources(Resources);
-        _window = new MainWindow();
+        var loader = new ResourceLoader();
+        string Resource(string key) => loader.GetString(Localization.XamlResourcePath.FromKey(key));
+        var window = new MainWindow(Services.GetRequiredService<NavigationSession>(),
+            CreateShellComponent(Services, Resources, Resource, () =>
+            {
+                PackageVersion version = Package.Current.Id.Version;
+                return SettingsScreenHost.FormatPackageVersion(version.Major, version.Minor, version.Build, version.Revision);
+            }), Resource);
+        Services.GetRequiredService<ApplicationWindowLifetime>().Register(window, window.ReleaseUi);
+        _window = window;
         _window.Activate();
     }
+
+    /// <summary>Composes typed lazy routes using the same application-lifetime sessions.</summary>
+    public static ShellComponent CreateShellComponent(IServiceProvider services, ResourceDictionary resources,
+        Func<string, string> resource, Func<string> appVersion) =>
+        new(services.GetRequiredService<NavigationSession>(), new Dictionary<NavigationPageKey, Func<Element>>
+        {
+            [NavigationPageKey.Dashboard] = () => Screen(() => new DashboardScreenHost(
+                services.GetRequiredService<DashboardRuntime>(), services.GetRequiredService<NavigationSession>(),
+                services.GetRequiredService<ContainerDetailsRuntime>(), services.GetRequiredService<ContainerLogsRuntime>(),
+                (TableColumnLayout)resources[TableColumnLayoutCatalog.DashboardStatsResourceKey], resource)),
+            [NavigationPageKey.Containers] = () => Screen(() => new ContainersScreenHost(
+                services.GetRequiredService<ContainerListRuntime>(), services.GetRequiredService<ContainerDetailsRuntime>(),
+                services.GetRequiredService<ContainerLogsRuntime>(), services.GetRequiredService<ContainerShellRuntime>(),
+                (TableColumnLayout)resources[TableColumnLayoutCatalog.ContainersResourceKey], resource,
+                services.GetRequiredService<ContainerAuxiliaryWindowManager>().ShowLogsWindow,
+                services.GetRequiredService<ContainerAuxiliaryWindowManager>().ShowShellWindow)),
+            [NavigationPageKey.Images] = () => Screen(() => new ImagesScreenHost(services.GetRequiredService<ImagesRuntime>(),
+                (TableColumnLayout)resources[TableColumnLayoutCatalog.ImagesResourceKey], resource)),
+            [NavigationPageKey.Volumes] = () => Screen(() => new VolumesScreenHost(services.GetRequiredService<VolumesRuntime>(),
+                (TableColumnLayout)resources[TableColumnLayoutCatalog.VolumesResourceKey], resource)),
+            [NavigationPageKey.Networks] = () => Screen(() => new NetworksScreenHost(services.GetRequiredService<NetworksRuntime>(),
+                (TableColumnLayout)resources[TableColumnLayoutCatalog.NetworksResourceKey], resource)),
+            [NavigationPageKey.Settings] = () => Screen(() => new SettingsScreenHost(services.GetRequiredService<SettingsRuntime>(),
+                resource, appVersion())),
+        }, resource);
+
+    private static Element Screen<THost>(Func<THost> create) where THost : FrameworkElement, IDisposable =>
+        Factories.Component<ScreenHostComponent<THost>, ScreenHostProps<THost>>(new(create));
+
+    private static async Task ReportShutdownFailureAsync(Window window, Exception failure)
+    {
+        var loader = new ResourceLoader();
+        var dialog = new ContentDialog
+        {
+            XamlRoot = ((FrameworkElement)window.Content).XamlRoot,
+            Title = loader.GetString("ShutdownErrorDialog_Title"),
+            Content = string.Format(loader.GetString("ShutdownErrorDialog_Message"), failure.Message),
+            CloseButtonText = loader.GetString("ShutdownErrorDialog_CloseButtonText"),
+            DefaultButton = ContentDialogButton.Close,
+        };
+        AutomationProperties.SetAutomationId(dialog, "ShutdownErrorDialog");
+        await dialog.ShowAsync();
+    }
+
+    private static void ReportShutdownFallback(Window window, Exception failure)
+    {
+        System.Diagnostics.Trace.TraceError("{0}", failure);
+        if (MessageBoxW(WinRT.Interop.WindowNative.GetWindowHandle(window), failure.Message, window.Title, 0x00010010) == 0)
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern int MessageBoxW(nint owner, string text, string caption, uint type);
 }

@@ -16,6 +16,7 @@ internal sealed class FakeVolumeManagementService : IVolumeManagementService
     public Exception? DeleteException { get; set; }
 
     public TaskCompletionSource<bool>? CreateGate { get; set; }
+    public TaskCompletionSource<bool>? DeleteGate { get; set; }
 
     public List<string> CreateCalls { get; } = [];
 
@@ -50,14 +51,16 @@ internal sealed class FakeVolumeManagementService : IVolumeManagementService
         return CreateResult ?? new ContainerVolume(name, "guest", DateTimeOffset.UtcNow, []);
     }
 
-    public Task DeleteAsync(string name, CancellationToken cancellationToken = default)
+    public async Task DeleteAsync(string name, CancellationToken cancellationToken = default)
     {
         DeleteCalls.Add(name);
+        if (DeleteGate is not null)
+        {
+            await DeleteGate.Task;
+        }
         if (DeleteException is not null)
         {
             throw DeleteException;
         }
-
-        return Task.CompletedTask;
     }
 }

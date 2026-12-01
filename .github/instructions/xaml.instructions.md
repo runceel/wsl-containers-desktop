@@ -5,6 +5,9 @@ applyTo: '**/*.xaml'
 
 # XAML / WinUI 3 規約
 
+この規約はReactor移行後も残すApp/Window/theme/interopのXAMLに適用する。
+C# ComponentのUI契約は[`csharp.instructions.md`](csharp.instructions.md)を参照。
+
 既存の `winui-design` skill（`winui` plugin, 導入済み）の指針と整合させること。
 ビルド・実行手順は `winui-dev-workflow` skill、UI自動テストは `winui-ui-testing` skill を利用する
 （本プロジェクトでは重複して定義しない）。

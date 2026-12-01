@@ -17,11 +17,12 @@ UIは、コンテナの状態・操作・ログを短時間で把握できるよ
 
 ## 画面構成
 
-`MainWindow` は `TitleBar`、`NavigationView`、`Frame` で構成する。
+`MainWindow` はnative `TitleBar`とReactor rootを保持し、Shell Componentが`NavigationView`と
+型付きrouteの本文を構成する。所有境界は[ナビゲーション設計](presentation-navigation.md)を参照。
 
 - トップレベルナビゲーションは `NavigationView` の左ペインを使う。
 - ウィンドウ背景は `MicaBackdrop` を使う。
-- 各ページは `Frame` 内で表示し、ページ本文には `24,16,24,16` の余白を取る。
+- 各画面はComponentで表示し、画面本文には `24,16,24,16` の余白を取る。
 - ページ内の主要領域は、Mica の背景を透過させる `LayerFillColorDefaultBrush`（塗り）と `CardStrokeColorDefaultBrush`（境界線）を使った面として表現する。
 
 ## アプリ独自アクセント
@@ -74,7 +75,7 @@ XAMLの使用箇所では `{ThemeResource ...}` を使い、テーマ切り替�
 
 ## コンテナ一覧画面
 
-`ContainersPage` は以下の面で構成する。
+コンテナ画面は以下の面で構成する。
 
 | 領域 | 方針 |
 |---|---|
@@ -90,7 +91,7 @@ XAMLの使用箇所では `{ThemeResource ...}` を使い、テーマ切り替�
 
 ## 設定画面
 
-`SettingsPage` は、設定項目が少ない状態でも空白だけに見えないよう、ページ説明をカード面に載せる。
+設定画面は、設定項目が少ない状態でも空白だけに見えないよう、ページ説明をカード面に載せる。
 今後設定項目を追加する場合も、関連する設定をカード単位でまとめる。
 
 ## 色・素材
@@ -110,13 +111,13 @@ XAMLの使用箇所では `{ThemeResource ...}` を使い、テーマ切り替�
 
 - 操作失敗やログ取得失敗は `InfoBar` でインライン表示する。
 - 取り消しにくい操作は `ContentDialog` で確認する。
-- コンテナ行の起動中・停止中・再起動中・削除中などの途中状態はViewModelの表示状態に従い、一覧上で確認できるようにする。
+- コンテナ行の起動中・停止中・再起動中・削除中などの途中状態はimmutable共有状態に従い、一覧上で確認できるようにする。
 - 入力欄に隣接する操作（イメージの pull、ボリューム／ネットワークの作成など）の進行中は、操作ボタンの横に `ProgressRing` を表示し、ボタンと下端を揃える。
 
 ## アクセシビリティとローカライズ
 
 - ユーザーが操作するコントロールには `AutomationProperties.AutomationId` を設定する。
-- UI文字列は `.resw` と `x:Uid` を使い、XAMLやViewModelに直接埋め込まない。
+- UI文字列は `.resw` から取得し、残存XAMLでは必要に応じて `x:Uid` を使う。ComponentやXAMLに直接埋め込まない。
 - アイコンだけの操作にはアクセシブル名を設定する。
 - High Contrast では独自色を使わず、システム色で十分なコントラストを確保する。
 
@@ -129,4 +130,4 @@ UI変更時は以下を確認する。
 - Light / Default / HighContrast の各テーマ辞書に同じリソースキーが存在する。
 - XAML使用箇所は `{ThemeResource}` でテーマリソースを参照している。
 - 余白・角丸・境界線が4pxグリッドと標準リソースに沿っている。
-- 既存の `AutomationId`、`x:Uid`、ViewModelへのバインディングを壊していない。
+- 既存の `AutomationId`、ローカライズキー、共有状態との同期・入力・選択・focusを壊していない。

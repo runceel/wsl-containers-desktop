@@ -17,6 +17,8 @@ internal sealed class FakeNetworkManagementService : INetworkManagementService
 
     public TaskCompletionSource<bool>? CreateGate { get; set; }
 
+    public TaskCompletionSource<bool>? DeleteGate { get; set; }
+
     public List<string> CreateCalls { get; } = [];
 
     public List<string> DeleteCalls { get; } = [];
@@ -50,14 +52,18 @@ internal sealed class FakeNetworkManagementService : INetworkManagementService
         return CreateResult ?? new ContainerNetworkResource(name, "bridge", DateTimeOffset.UtcNow, [], false);
     }
 
-    public Task DeleteAsync(string name, CancellationToken cancellationToken = default)
+    public async Task DeleteAsync(string name, CancellationToken cancellationToken = default)
     {
         DeleteCalls.Add(name);
+        if (DeleteGate is not null)
+        {
+            await DeleteGate.Task;
+        }
+
         if (DeleteException is not null)
         {
             throw DeleteException;
         }
 
-        return Task.CompletedTask;
     }
 }

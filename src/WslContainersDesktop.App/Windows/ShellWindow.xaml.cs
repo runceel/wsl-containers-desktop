@@ -3,33 +3,36 @@
 
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
-using WslContainersDesktop_App.ViewModels;
+using WslContainersDesktop_App.Components;
+using WslContainersDesktop_App.State;
+using static Microsoft.UI.Reactor.Factories;
 
 namespace WslContainersDesktop_App.Windows;
 
 /// <summary>
-/// シェルパネルの内容を大きな個別ウィンドウとして表示する。<see cref="ContainersViewModel"/>の
-/// <see cref="ContainersViewModel.ShellOutput"/>等を小さいシェルパネルと共有するため、常に同じ状態が
-/// 同期して表示される(状態を複製しない)。
+/// シェルの共有sessionをReactorで表示するnative Window。
 /// </summary>
 /// <remarks>
 /// タイトルバーの閉じるボタン・ウィンドウ内のCloseボタンのどちらでこのウィンドウを閉じても、
 /// シェルセッション自体は切断されない(このウィンドウを閉じる操作は「このウィンドウを閉じるだけ」
 /// であり、シェルセッションの終了とは意図的に分離している)。シェルセッションを終了するには、
-/// 小さいシェルパネル側の<see cref="ContainersViewModel.CloseShellCommand"/>に配線されたCloseボタンを使う。
+/// 小さいシェルパネル側の<see cref="ContainerShellRuntime.CloseAsync"/>に配線されたCloseボタンを使う。
 /// </remarks>
 public sealed partial class ShellWindow : Window
 {
     private const int DefaultWidthInDips = 1000;
     private const int DefaultHeightInDips = 700;
+    private bool _uiReleased;
 
-    public ShellWindow(ContainersViewModel viewModel)
+    /// <summary>Creates a native host for the shared exec session.</summary>
+    public ShellWindow(ContainerShellRuntime runtime, Func<string, string>? resource = null,
+        Func<Window, Task>? requestClose = null)
     {
-        ViewModel = viewModel;
-
         InitializeComponent();
 
-        Title = new global::Windows.ApplicationModel.Resources.ResourceLoader().GetString("ShellWindow.Title");
+        Title = resource?.Invoke("ShellWindow.Title")
+            ?? new global::Windows.ApplicationModel.Resources.ResourceLoader().GetString("ShellWindow.Title");
+        ShellWindowTitleBar.Title = Title;
 
         // MainWindowと同じ、アプリアイコン付きのカスタムTitleBarをTall高さで表示する。
         ExtendsContentIntoTitleBar = true;
@@ -43,9 +46,35 @@ public sealed partial class ShellWindow : Window
         // 実機で確認された。RootGridのLoadedイベントはXamlRoot確立後にのみ発火するため、
         // こちらを使う。
         RootGrid.Loaded += ShellWindow_RootGrid_Loaded;
+        Closed += ShellWindow_Closed;
+        if (resource is null)
+        {
+            var loader = new global::Windows.ApplicationModel.Resources.ResourceLoader();
+            resource = key => loader.GetString(Localization.XamlResourcePath.FromKey(key));
+        }
+        ContentHost.Mount(_ => Component<ContainerShellComponent, ContainerShellProps>(
+            new(runtime, resource, () =>
+            {
+                if (requestClose is not null) return requestClose(this);
+                Close();
+                return Task.CompletedTask;
+            })));
     }
 
-    public ContainersViewModel ViewModel { get; }
+    private void ShellWindow_Closed(object sender, WindowEventArgs args)
+    {
+        Closed -= ShellWindow_Closed;
+        ReleaseUi();
+    }
+
+    /// <summary>Detaches UI without closing the shared exec session or the native window.</summary>
+    public void ReleaseUi()
+    {
+        if (_uiReleased) return;
+        _uiReleased = true;
+        RootGrid.Loaded -= ShellWindow_RootGrid_Loaded;
+        ContentHost.Dispose();
+    }
 
     private void ShellWindow_RootGrid_Loaded(object sender, RoutedEventArgs e)
     {
@@ -57,16 +86,4 @@ public sealed partial class ShellWindow : Window
             (int)(DefaultHeightInDips * scale)));
     }
 
-    /// <summary>
-    /// Closeボタン押下時のハンドラ。シェルセッションは切断せず、このウィンドウを閉じるだけにする。
-    /// </summary>
-    private void BtnCloseShell_Click(object sender, RoutedEventArgs e)
-    {
-        Close();
-    }
-
-    /// <summary>
-    /// x:Bind用のbool→Visibility変換関数。値がtrueのとき表示する。
-    /// </summary>
-    public Visibility ToVisibleWhenTrue(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
 }

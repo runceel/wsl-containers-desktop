@@ -18,6 +18,8 @@ internal sealed class FakeSettingsService : ISettingsService
     public Exception? ResetException { get; set; }
 
     public TaskCompletionSource<bool>? SaveGate { get; set; }
+    public bool IgnoreSaveCancellation { get; set; }
+    public CancellationToken SaveCancellationToken { get; private set; }
 
     public List<WslResourceLimits> SaveCalls { get; } = [];
 
@@ -52,9 +54,17 @@ internal sealed class FakeSettingsService : ISettingsService
     public async Task SaveResourceLimitsAsync(WslResourceLimits limits, CancellationToken cancellationToken = default)
     {
         SaveCalls.Add(limits);
+        SaveCancellationToken = cancellationToken;
         if (SaveGate is not null)
         {
-            await SaveGate.Task;
+            if (IgnoreSaveCancellation)
+            {
+                await SaveGate.Task;
+            }
+            else
+            {
+                await SaveGate.Task.WaitAsync(cancellationToken);
+            }
         }
 
         if (SaveException is not null)

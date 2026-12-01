@@ -6,6 +6,7 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:local="using:WslContainersDesktop_App"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:reactor="using:Microsoft.UI.Reactor.Hosting"
     mc:Ignorable="d">
     <Window.SystemBackdrop>
         <MicaBackdrop />
@@ -28,64 +29,6 @@
             </TitleBar.IconSource>
         </TitleBar>
 
-        <NavigationView
-            x:Name="NavView"
-            Grid.Row="1"
-            IsBackButtonVisible="Collapsed"
-            IsPaneToggleButtonVisible="False"
-            IsSettingsVisible="False"
-            SelectionChanged="NavView_SelectionChanged">
-            <NavigationView.MenuItems>
-                <NavigationViewItem
-                    x:Name="NavItemDashboard"
-                    x:Uid="NavItemDashboard"
-                    AutomationProperties.AutomationId="NavItemDashboard">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE80A;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem
-                    x:Name="NavItemContainers"
-                    x:Uid="NavItemContainers"
-                    AutomationProperties.AutomationId="NavItemContainers">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE80F;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem
-                    x:Name="NavItemImages"
-                    x:Uid="NavItemImages"
-                    AutomationProperties.AutomationId="NavItemImages">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE8B1;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem
-                    x:Name="NavItemVolumes"
-                    x:Uid="NavItemVolumes"
-                    AutomationProperties.AutomationId="NavItemVolumes">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE8B7;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem
-                    x:Name="NavItemNetworks"
-                    x:Uid="NavItemNetworks"
-                    AutomationProperties.AutomationId="NavItemNetworks">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE774;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem
-                    x:Name="NavItemSettings"
-                    x:Uid="NavItemSettings"
-                    AutomationProperties.AutomationId="NavItemSettings">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE713;" />
-                    </NavigationViewItem.Icon>
-                </NavigationViewItem>
-            </NavigationView.MenuItems>
-            <Frame x:Name="NavFrame" />
-        </NavigationView>
+        <reactor:ReactorHostControl x:Name="ShellHost" Grid.Row="1" />
     </Grid>
 </Window>

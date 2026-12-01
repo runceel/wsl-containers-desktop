@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ResourceDictionary
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:tables="using:WslContainersDesktop_App.Tables">
     <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Default">
             <SolidColorBrush x:Key="WslContainersAccentFillColorDefaultBrush" Color="#107C10" />
@@ -25,9 +26,29 @@
             <Thickness x:Key="WslContainersSurfaceBorderThickness">2</Thickness>
         </ResourceDictionary>
     </ResourceDictionary.ThemeDictionaries>
+    <Style x:Key="WslContainersSurfaceStyle" TargetType="Border">
+        <Setter Property="Padding" Value="16" />
+        <Setter Property="Background" Value="{ThemeResource LayerFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="{ThemeResource WslContainersSurfaceBorderThickness}" />
+        <Setter Property="CornerRadius" Value="{StaticResource OverlayCornerRadius}" />
+    </Style>
+    <Style x:Key="WslContainersAccentSurfaceStyle" TargetType="Border" BasedOn="{StaticResource WslContainersSurfaceStyle}">
+        <Setter Property="BorderBrush" Value="{ThemeResource WslContainersAccentStrokeColorBrush}" />
+    </Style>
+    <Style x:Key="WslContainersHeaderAccentStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource WslContainersAccentFillColorDefaultBrush}" />
+        <Setter Property="CornerRadius" Value="{StaticResource ControlCornerRadius}" />
+    </Style>
+    <Style x:Key="ContainerOutputListItemStyle" TargetType="ListViewItem">
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+    </Style>
     <Style x:Key="TableListViewItemStyle" TargetType="ListViewItem">
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="Padding" Value="0" />
     </Style>
+    <DataTemplate x:Key="TableColumnSplitterTemplate">
+        <tables:TableColumnSplitter HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+    </DataTemplate>
 </ResourceDictionary>

@@ -42,7 +42,7 @@ docs/adr/NNNN-kebab-case-title.md
 ## 新しいADRを書く
 
 1. [`template.md`](template.md) をコピーして `NNNN-title.md` を作成する。
-2. `.github/skills/adr-workflow/SKILL.md` の手順、または `.github/agents/adr-writer.agent.md` を使う。
+2. [`AGENTS.md`](../../AGENTS.md)のADR契約に従い、重要な判断を直接記録する。
 3. 番号は既存の最大値+1を使う。
 4. 関連する `docs/design/` のドキュメントがあれば、そのドキュメントからこのADRへリンクを張る
    （逆方向、設計ドキュメント→ADR、が正しいリンクの向き）。
@@ -65,10 +65,16 @@ docs/adr/NNNN-kebab-case-title.md
 | [0012](0012-wsl-environment-detection-and-wslconfig-editing.md) | WSL環境検出と`.wslconfig`編集の方式を採用する | Accepted |
 | [0013](0013-adopt-differential-updates-for-list-views.md) | 一覧ViewModelの更新に差分更新(ObservableCollectionReconciler)を採用する | Accepted |
 | [0014](0014-dashboard-as-default-landing-and-first-nav-item.md) | ダッシュボード（概要）画面を既定の起動画面かつ先頭のナビゲーション項目にする | Accepted |
-| [0015](0015-promote-navigation-viewmodel-to-di-singleton.md) | `NavigationViewModel`をDIシングルトンに昇格しダッシュボードからの遷移に共有する | Accepted |
+| [0015](0015-promote-navigation-viewmodel-to-di-singleton.md) | `NavigationViewModel`をDIシングルトンに昇格しダッシュボードからの遷移に共有する | Superseded by ADR-0023 |
 | [0016](0016-set-sonnet-5-baseline-and-route-green-to-flash.md) | モデルルーティングのベースラインをsonnet-5 mediumに定めGreenを条件付きFlashにする | Superseded by ADR-0019 |
-| [0017](0017-split-containersviewmodel-and-runtime-client-into-focused-components.md) | `ContainersViewModel`とランタイムクライアントを機能単位のコンポーネントへ分割する | Accepted |
+| [0017](0017-split-containersviewmodel-and-runtime-client-into-focused-components.md) | `ContainersViewModel`とランタイムクライアントを機能単位のコンポーネントへ分割する | Accepted（PresentationのVM構成のみ Superseded by ADR-0023） |
 | [0018](0018-adopt-resizable-table-layouts-with-fixed-action-rails.md) | 表形式一覧に列幅変更と固定アクションレールを採用する | Accepted |
-| [0019](0019-adopt-gpt-role-routing-and-workflow-contracts.md) | GPTロールルーティングとワークフロー契約を採用する | Accepted |
+| [0019](0019-adopt-gpt-role-routing-and-workflow-contracts.md) | GPTロールルーティングとワークフロー契約を採用する | Superseded by ADR-0020 |
+| [0020](0020-delegate-model-selection-to-runtime.md) | モデル選択をruntimeへ委ねてワークフロー契約を維持する | Superseded by ADR-0021 |
+| [0021](0021-simplify-agent-workflow.md) | TDDとADRの契約を残してagent運用を軽量化する | Superseded by ADR-0022 |
+| [0022](0022-use-built-in-independent-review.md) | 専用agentを定義せず組み込みagentで独立レビューを行う | Accepted |
+| [0023](0023-adopt-reactor-with-virtualized-winui-tables.md) | Reactorと仮想化WinUI表でPresentationを構築する | Accepted |
 
 新しいADRを追加したら、この表にも1行追加すること。
+過去ADR本文の廃止済agent/skillへの参照は当時の記録として保持する。
+現在の運用・有効な資産は[`AGENTS.md`](../../AGENTS.md)を参照する。

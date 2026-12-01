@@ -41,11 +41,11 @@ public sealed class ContainerAuxiliaryWindowManagerSourceTests
         AssertShowCallPrecedesHideCall(
             sourceText,
             "_logsWindowOpener.ShowOrActivate();",
-            "_viewModel.HideLogPanel();");
+            "_logs.Store.Dispatch(new ContainerLogsAction.VisibilityChanged(false));");
         AssertShowCallPrecedesHideCall(
             sourceText,
             "_shellWindowOpener.ShowOrActivate();",
-            "_viewModel.HideShellPanel();");
+            "_shell.Store.Dispatch(new ContainerShellAction.VisibilityChanged(false));");
     }
 
     private static void AssertShowCallPrecedesHideCall(string sourceText, string showCall, string hideCall)

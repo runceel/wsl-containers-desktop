@@ -8,9 +8,8 @@ namespace WslContainersDesktop_App.Collections;
 /// 超えないよう最も古い要素を取り除いてから追加する操作を提供する。
 /// </summary>
 /// <remarks>
-/// <see cref="WslContainersDesktop_App.ViewModels.ContainerLogsViewModel"/>（表示行・一時停止バッファ）と
-/// <see cref="WslContainersDesktop_App.ViewModels.ContainerShellViewModel"/>（シェル出力・シェルの
-/// ディスパッチ待ちキュー）の両方が同一のeviction規則を必要とするため、ここに共通実装を置く。
+/// <see cref="WslContainersDesktop_App.State.ContainerLogsRuntime"/>の一時停止バッファなどで、
+/// 最新の出力を上限内に保持する。
 /// </remarks>
 public static class BoundedCollection
 {

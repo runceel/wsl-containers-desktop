@@ -1,76 +1,50 @@
-# Presentation層: イメージ一覧ViewModelの状態管理
+# Presentation層: イメージ一覧の共有状態と実行境界
 
-> このドキュメントは現時点のスナップショットです。経緯・検討過程は書きません。
+## 責務と依存
 
-## 概要
+イメージ一覧はReactor Component/Hooksで表示し、immutable snapshotとpure reducerで状態を保持する。
+アプリ寿命のruntime ownerがApplication層のイメージ管理・コンテナー管理の抽象を呼び出す。
+表示や状態処理はInfrastructureの具象型、WSLプロセス、ファイルI/Oへ直接依存しない。
+全体方針は[ADR-0023](../adr/0023-adopt-reactor-with-virtualized-winui-tables.md)による。
 
-`ImagesViewModel`（`ViewModels/ImagesViewModel.cs`）は、ローカルイメージ一覧の取得、レジストリからの
-pull、不要イメージの削除、イメージからのコンテナー起動を担うViewModel。Application層の
-`IImageManagementService`と`IContainerManagementService`に依存し、`wslc` CLIの具体的な呼び出し方法には
-依存しない。
+## 共有状態と同一性
 
-## 一覧UI
+一覧にはimmutableなDomainのイメージを保持し、行ViewModelへ変換しない。
+行の同一性はイメージID・repository・tagの組であり、同じIDを持つ異なるタグを混同しない。
+サイズ・作成日時の更新は同じ論理行へ反映し、等価なデータの再取得では既存の行identityを維持する。
+削除中の状態と二重実行防止はリソースIDに属し、タグ別の行や仮想化されたcontrolの寿命から独立する。
 
-- `ImagesPage`はローカルイメージ一覧を表示する。各行は`ImageRowViewModel`で、表示名、イメージID、
-  サイズ（バイト）、作成日時、起動操作、削除操作を表示する。
-- 表形式の`ListView`は`TableListViewItemStyle`で行コンテンツを横方向いっぱいに広げ、ヘッダーGridと
-  行Gridの水平paddingを揃える。メタデータ領域と幅`224`の起動/削除操作領域を分離し、ヘッダーと行で
-  同じ固定幅を予約する。
-- Application resourcesの`ImagesTableColumnLayout`をヘッダーと行で共有し、表示名・イメージID・
-  サイズ・作成日時の列幅を同期する。`TableColumnSplitter`は拡張側で境界に接する列を広げ、
-  縮小側の全列を境界に近い順に最小幅まで縮める。各列に最大幅は設けず、4つの星幅列を
-  リサイズ後も星幅として維持する。
-  変更した幅はページ遷移後も同じプロセス内で維持する。
-  共通の表レイアウト規則は[UI / ビジュアルデザイン方針](design-policy.md#表形式一覧)、
-  採用判断は[ADR-0018](../adr/0018-adopt-resizable-table-layouts-with-fixed-action-rails.md)を参照。
-- 表示名はDomain層の`ContainerImage.DisplayName`を使う。untaggedイメージは`<none>:<none>`として表示し、
-  一覧・削除の対象に含める。
-- 作成日時は`DateTimeOffsetToLocalStringConverter`でローカル日時へ変換して表示する。
-- `Images`が空の場合は空状態テキストを表示する。
+Pull入力、起動ダイアログの入力、busy・error・statusも共有状態に属する。
+UI controlの値やrender時の古いsnapshotを状態の正にせず、利用者の編集は同期的に最新状態へ反映する。
+処理中に新しい入力が加わった場合、前の処理の完了でその編集を消さない。
 
-## 更新とエラー表示
+## 表とnative UIの所有
 
-- `RefreshAsync`は`IImageManagementService.GetImagesAsync`で最新状態を取得し、成功時に`Images`を
-  差分更新する（`ObservableCollectionReconciler.Reconcile`。`Clear()` を使わず既存の行インスタンスを
-  維持し、追加・削除・並び替えのみを適用するため `ListView` の Reset を避けられる。詳細は
-  [ADR-0013](../adr/0013-adopt-differential-updates-for-list-views.md)）。行キーは表示・使用する
-  フィールドを連結した構造的な文字列キー（`Id ∣ Repository ∣ Tag`。イメージIDは内容ダイジェストのため
-  サイズ・作成日時はIDに従属する）で、内容が変われば別キーとして当該行のみ作り直す。
-- 更新失敗時は既存の一覧を保持し、`ErrorMessage`に例外メッセージを設定する。
-- 新しい操作を開始する際は古い成功メッセージをクリアし、エラーと成功メッセージが矛盾して同時表示されない
-  ようにする。
+表はtyped Reactor ListViewと既存WinUI列幅機構で構成する。ヘッダーは仮想化された行の外に置き、
+行選択を無効にする。既存の列・固定action rail・UI Automation ID・ローカライズ・theme resourcesを維持する。
+列幅はApplication resourcesで共有し、ページ再訪や再描画で初期化しない。
+共通契約は[UI / ビジュアルデザイン方針](design-policy.md#表形式一覧)を参照。
 
-## Pull操作
+PageはReactor hostとnative確認ダイアログだけを所有する。起動ダイアログの入力UIもReactorで構成し、
+入力状態はダイアログを閉じても共有runtimeに残す。起動はPrimary、削除はCloseを既定ボタンとし、
+Primaryの受理後だけIDでruntimeへ操作を渡す。受理時に行が消えていれば、古い行を操作せず明示的に失敗を表示する。
 
-- `PullReference`はユーザーが入力したイメージ参照を保持する。`ImagesPage`のTextBoxは
-  `Mode=TwoWay, UpdateSourceTrigger=PropertyChanged`でバインドする。
-- `PullReference`が空または空白だけの場合、`PullAsync`はApplication層を呼び出さず、入力必須エラーを
-  `ErrorMessage`として表示する。
-- `PullAsync`は開始時に`IsPulling`を`true`にし、入力欄とPullボタンを無効化し、`ProgressRing`を表示する。
-- pull成功後は`PullReference`を空にし、成功メッセージを表示してからベストエフォートで一覧を再取得する。
-  pull自体が成功した後の一覧再取得失敗は`ErrorMessage`として表示し、pullの成功状態は維持する。
-- pull失敗時は入力値と既存一覧を保持し、`ErrorMessage`に失敗理由を表示する。
+一時的なUnloadedで共有状態やhostを破棄しない。ページ置換・terminal Disposeではダイアログを閉じ、
+表・入力・store購読を解放する。破棄後の確認完了から書き込みを開始しない。
+ページ破棄とアプリ全体のruntime停止・完了待機は別の境界である。
 
-## 削除操作
+## 非同期操作と失敗
 
-- `ImagesPage`の削除ボタンは、`ContentDialog`で確認を取ってから`ImagesViewModel.DeleteCommand`を実行する。
-- `DeleteAsync`は対象行の`IsBusy`を`true`にして二重操作を防ぎ、成功時はライブの`Images`から対象行を
-  取り除く。
-- 削除は`wslc image remove <image>`に委譲され、強制削除フラグは付けない。参照中イメージやランタイム不調は
-  `IImageManagementService`からの例外としてPresentation層へ伝播し、`ErrorMessage`に表示する。
-- 削除失敗時は対象行を一覧に残し、`IsBusy`を解除する。
+runtimeはPull・起動・リソース別削除を追跡し、それぞれの重複実行を防ぐ。
+一覧取得のrequest世代と変更操作の世代を分け、古い取得結果による新しい一覧の上書きや削除済み行の復活を防ぐ。
+Pullと削除が重なった場合は、最後の変更操作後の再取得でauthoritativeな一覧へ収束させる。
 
-## イメージからの起動操作
+取得失敗では既存行を、書き込み失敗では対象行と未完了入力を保持し、失敗理由を表示する。
+Pullが成功して再取得だけが失敗した場合、Pullの成功状態を失敗へ読み替えず、両方の結果を明示する。
+重複操作後の再取得成功で、先行する変更操作の失敗を隠さない。
+新しいPull・起動の開始時に前回のエラーを消す既存の操作契約は維持するが、
+開始後に届いた別操作の失敗を、その後の成功完了で消さない。
+起動要求の正規化とイメージ参照のfallbackはApplicationポートへ渡す前に行う。
 
-- `ImagesPage`の起動ボタンは、`ContentDialog`でコンテナー名、停止時の自動削除、ポートマッピング、
-  環境変数、上書きコマンドを入力してから`ImagesViewModel.RunCommand`を実行する。
-- `RunAsync`はタグ付きイメージでは`repository:tag`を起動元イメージ参照として使い、repositoryまたはtagが
-  空・`<none>`の場合はイメージIDを使う。
-- コンテナー名、ポートマッピング、環境変数、コマンドはViewModelのダイアログ入力プロパティで保持する。
-  `RunAsync`は前後の空白を取り除き、CR/LFいずれの改行でも複数行入力を分割し、空行を除いたリストとして
-  `ContainerRunRequest`へ渡す。
-- 起動中は`IsRunningImage`を`true`にし、`RunCommand`の再実行を抑止する。成功時は`StatusMessage`に
-  `Container started.`を表示してRunダイアログ入力をクリアし、失敗時は入力値を保持したまま`ErrorMessage`に
-  失敗理由を表示する。
-- 新規コンテナー起動は`IContainerManagementService.RunAsync`に委譲する。`ContainerRunRequest`は
-  Application層のポート契約に含まれる要求DTOとして`WslContainersDesktop.Application.Ports`に置く。
+停止時はownerが新規操作を拒否してcancelと完了待機を追跡する。
+終了後に状態をpublishせず、遅れて返った実際の失敗を正常終了や別tokenのキャンセルに読み替えない。

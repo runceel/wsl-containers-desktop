@@ -54,6 +54,10 @@ internal sealed class FakeContainerManagementService : IContainerManagementServi
     public Container? RestartResult { get; set; }
 
     public List<string> DeleteCalls { get; } = [];
+    public List<string> StartCalls { get; } = [];
+    public List<string> StopCalls { get; } = [];
+    public List<string> RestartCalls { get; } = [];
+    public int GetContainersCallCount { get; private set; }
 
     public IReadOnlyList<ContainerImage> DefaultImages { get; set; } = [];
 
@@ -80,12 +84,15 @@ internal sealed class FakeContainerManagementService : IContainerManagementServi
     public Exception? RunException { get; set; }
 
     public IReadOnlyList<string> DefaultLogs { get; set; } = [];
+    public Queue<Func<Task<IReadOnlyList<string>>>> GetContainerLogsResults { get; } = new();
 
     public ContainerDetail? ContainerDetail { get; set; }
+    public Queue<Func<Task<ContainerDetail>>> GetContainerDetailResults { get; } = new();
 
     public IContainerExecSession? ExecSession { get; set; }
 
     public Queue<IContainerExecSession> OpenExecSessionResults { get; } = new();
+    public Queue<Func<Task<IContainerExecSession>>> OpenExecSessionAsyncResults { get; } = new();
 
     public Exception? GetContainerDetailException { get; set; }
 
@@ -98,6 +105,8 @@ internal sealed class FakeContainerManagementService : IContainerManagementServi
     public Exception? FollowContainerLogsException { get; set; }
 
     public Channel<string>? FollowLogsChannel { get; set; }
+    public Queue<Func<CancellationToken, IAsyncEnumerable<string>>> FollowContainerLogsResults { get; } = new();
+    public Action<string>? FollowLineConsumed { get; set; }
 
     public TaskCompletionSource<bool>? FollowContainerLogsStarted { get; set; }
 
@@ -165,6 +174,7 @@ internal sealed class FakeContainerManagementService : IContainerManagementServi
 
     public Task<IReadOnlyList<Container>> GetContainersAsync(CancellationToken cancellationToken = default)
     {
+        GetContainersCallCount++;
         if (GetContainersResults.Count > 0)
         {
             return GetContainersResults.Dequeue()();
@@ -191,6 +201,7 @@ internal sealed class FakeContainerManagementService : IContainerManagementServi
 
     public async Task<Container> StartAsync(string containerId, CancellationToken cancellationToken = default)
     {
+        StartCalls.Add(containerId);
         if (StartAsyncGate is not null)
         {
             await StartAsyncGate.Task;
@@ -206,6 +217,7 @@ internal sealed class FakeContainerManagementService : IContainerManagementServi
 
     public async Task<Container> StopAsync(string containerId, CancellationToken cancellationToken = default)
     {
+        StopCalls.Add(containerId);
         if (StopAsyncGate is not null)
         {
             await StopAsyncGate.Task;
@@ -221,6 +233,7 @@ internal sealed class FakeContainerManagementService : IContainerManagementServi
 
     public async Task<Container> RestartAsync(string containerId, CancellationToken cancellationToken = default)
     {
+        RestartCalls.Add(containerId);
         if (RestartAsyncGate is not null)
         {
             await RestartAsyncGate.Task;
@@ -252,6 +265,7 @@ internal sealed class FakeContainerManagementService : IContainerManagementServi
     public Task<IReadOnlyList<string>> GetContainerLogsAsync(string containerId, CancellationToken cancellationToken = default)
     {
         GetContainerLogsCalls.Add(containerId);
+        if (GetContainerLogsResults.Count > 0) return GetContainerLogsResults.Dequeue()();
         if (GetContainerLogsException is not null)
         {
             throw GetContainerLogsException;
@@ -263,6 +277,7 @@ internal sealed class FakeContainerManagementService : IContainerManagementServi
     public Task<ContainerDetail> GetContainerDetailAsync(string containerId, CancellationToken cancellationToken = default)
     {
         GetContainerDetailCalls.Add(containerId);
+        if (GetContainerDetailResults.Count > 0) return GetContainerDetailResults.Dequeue()();
         if (GetContainerDetailException is not null)
         {
             throw GetContainerDetailException;
@@ -273,6 +288,11 @@ internal sealed class FakeContainerManagementService : IContainerManagementServi
 
     public Task<IContainerExecSession> OpenExecSessionAsync(string containerId, CancellationToken cancellationToken = default)
     {
+        if (OpenExecSessionAsyncResults.Count > 0)
+        {
+            OpenExecSessionCalls.Add(containerId);
+            return OpenExecSessionAsyncResults.Dequeue()();
+        }
         if (OpenExecSessionException is not null)
         {
             if (RecordFailedOpenExecSessionCalls)
@@ -296,6 +316,15 @@ internal sealed class FakeContainerManagementService : IContainerManagementServi
     {
         FollowContainerLogsCalls.Add(containerId);
         FollowContainerLogsStarted?.TrySetResult(true);
+
+        if (FollowContainerLogsResults.Count > 0)
+        {
+            await foreach (string line in FollowContainerLogsResults.Dequeue()(cancellationToken))
+            {
+                yield return line;
+            }
+            yield break;
+        }
 
         if (FollowContainerLogsException is not null)
         {
@@ -335,6 +364,7 @@ internal sealed class FakeContainerManagementService : IContainerManagementServi
             while (FollowLogsChannel.Reader.TryRead(out var line))
             {
                 yield return line;
+                FollowLineConsumed?.Invoke(line);
             }
         }
     }

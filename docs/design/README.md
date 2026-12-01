@@ -18,18 +18,16 @@
 | [`architecture-overview.md`](architecture-overview.md) | システム全体のレイヤー構成・依存関係の現在のスナップショット |
 | [`design-policy.md`](design-policy.md) | WinUI / Fluent Design に基づくUI・ビジュアルデザイン方針の現在のスナップショット |
 | [`presentation-navigation.md`](presentation-navigation.md) | Presentation層のナビゲーション基盤・ローカライズ基盤・DI構成の現在のスナップショット |
-| [`dashboard-view.md`](dashboard-view.md) | ダッシュボード（概要）画面ViewModel（`DashboardViewModel`）のサマリ件数・稼働中コンテナのリソース使用量表示・遷移導線の現在のスナップショット |
-| [`containers-view.md`](containers-view.md) | コンテナ管理ファサード（`ContainersViewModel`）と一覧・詳細・ログ・シェル各コンポーネントの状態管理の現在のスナップショット |
-| [`images-view.md`](images-view.md) | イメージ一覧ViewModel（`ImagesViewModel`）のpull・削除・イメージからの起動・状態管理の現在のスナップショット |
-| [`volumes-view.md`](volumes-view.md) | ボリューム一覧ViewModel（`VolumesViewModel`）の作成・削除・使用状況表示の現在のスナップショット |
-| [`networks-view.md`](networks-view.md) | ネットワーク一覧ViewModel（`NetworksViewModel`）の作成・削除・使用状況表示の現在のスナップショット |
-| [`settings-view.md`](settings-view.md) | 設定ViewModel（`SettingsViewModel`）とWSL連携状態確認・`.wslconfig`リソース制限永続化の現在のスナップショット |
+| [`dashboard-view.md`](dashboard-view.md) | DashboardのReactor表示・immutable stateとruntime所有・部分失敗・共有ナビゲーション |
+| [`containers-view.md`](containers-view.md) | コンテナ一覧・詳細・ログ・シェルのReactor表示、immutable shared sessionとnative popoutの所有境界 |
+| [`images-view.md`](images-view.md) | イメージ一覧のReactor表示・immutable shared state・runtime ownerとnative dialogの境界 |
+| [`volumes-view.md`](volumes-view.md) | ボリューム一覧のReactor表示・immutable shared state・runtime ownerの現在のスナップショット |
+| [`networks-view.md`](networks-view.md) | ネットワーク一覧のReactor表示・共有状態・system/in-use保護と非同期操作の所有境界 |
+| [`settings-view.md`](settings-view.md) | SettingsのReactor表示・immutable shared state・runtime ownerとWSL設定永続化の現在のスナップショット |
 | (機能追加に応じて追加) | 個別機能の設計ドキュメントは `docs/design/<feature-name>.md` として追加していく |
 
 ## 更新のタイミング
 
-- 詳細設計フェーズ（[`AGENTS.md`](../../AGENTS.md) の開発フロー参照）で設計内容が固まった時点で、
-  該当ドキュメントを更新する。
-- 実装フェーズ（TDD Refactorフェーズ）で当初の設計から変更が生じた場合も、
-  実装確定時点でドキュメントを追従させる。
-- 更新手順の詳細は [`.github/skills/design-doc-maintenance/SKILL.md`](../../.github/skills/design-doc-maintenance/SKILL.md) を参照。
+- 設計・実装が確定した時点で、関連ドキュメントを実際の構成へ追随させる。
+- 文書更新に専用agentや形式的なフェーズを要求しない。
+  [`AGENTS.md`](../../AGENTS.md)の文書・ADR契約に従う。

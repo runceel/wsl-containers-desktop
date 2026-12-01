@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted（PresentationのVM構成のみ Superseded by ADR-0023。Application/Infrastructureの分割は継続）
 
 ## Context
 

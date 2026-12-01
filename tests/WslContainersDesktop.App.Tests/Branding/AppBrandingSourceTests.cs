@@ -37,7 +37,7 @@ public sealed class AppBrandingSourceTests
     {
         // Arrange
         var resourceDocument = XDocument.Parse(ReadRepositorySourceFile(@"src\WslContainersDesktop.App\Strings\en-US\Resources.resw"));
-        var settingsPageXamlText = ReadRepositorySourceFile(@"src\WslContainersDesktop.App\Pages\SettingsPage.xaml");
+        var settingsComponentText = ReadRepositorySourceFile(@"src\WslContainersDesktop.App\Components\SettingsComponent.cs");
 
         // Act
         var settingsAppNameText = GetResourceValue(resourceDocument, "SettingsAppName.Text");
@@ -46,9 +46,9 @@ public sealed class AppBrandingSourceTests
         // Assert
         Assert.AreEqual(ExpectedAppName, settingsAppNameText, "Expected SettingsAppName.Text to use the renamed app display name.");
         Assert.AreEqual(ExpectedSettingsPurpose, settingsAppPurposeText, "Expected SettingsAppPurpose.Text to use the updated app purpose message.");
-        StringAssert.Contains(settingsPageXamlText, "x:Uid=\"SettingsAppName\"");
-        StringAssert.Contains(settingsPageXamlText, "x:Uid=\"SettingsAppPurpose\"");
-        Assert.IsFalse(settingsPageXamlText.Contains(ExpectedAppName, StringComparison.Ordinal), "Expected SettingsPage.xaml to avoid hardcoding the app name.");
+        StringAssert.Contains(settingsComponentText, "resource(\"SettingsAppName.Text\")");
+        StringAssert.Contains(settingsComponentText, "resource(\"SettingsAppPurpose.Text\")");
+        Assert.IsFalse(settingsComponentText.Contains(ExpectedAppName, StringComparison.Ordinal), "Expected the Settings component to avoid hardcoding the app name.");
     }
 
     [TestMethod]
