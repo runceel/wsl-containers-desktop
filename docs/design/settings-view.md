@@ -1,8 +1,9 @@
-# Presentation層: 設定ViewModelとWSL設定の永続化
+# Presentation層: 設定のReactor表示・共有状態とWSL設定の永続化
 
 > このドキュメントは現時点のスナップショットです。経緯・検討過程は書きません。
 > 採用理由は [ADR-0011](../adr/0011-do-not-auto-restart-wsl-on-settings-change.md) と
-> [ADR-0012](../adr/0012-wsl-environment-detection-and-wslconfig-editing.md) を参照してください。
+> [ADR-0012](../adr/0012-wsl-environment-detection-and-wslconfig-editing.md) と
+> [ADR-0023](../adr/0023-adopt-reactor-with-virtualized-winui-tables.md) を参照してください。
 
 ## 概要
 
@@ -12,8 +13,8 @@
 2. **リソース制限**（読み取り/変更/保存/リセット）: メモリ量(MB)と論理プロセッサ数を
    `%USERPROFILE%\.wslconfig` の `[wsl2]` セクションに永続化する。
 
-`SettingsViewModel`（`ViewModels/SettingsViewModel.cs`）はApplication層の`ISettingsService`にのみ
-依存し、`.wslconfig`や`wsl.exe`の具体的な扱いには依存しない。
+設定のruntime ownerはApplication層の`ISettingsService`にのみ依存する。
+Reactor Componentは共有するimmutable snapshotを購読し、`.wslconfig`や`wsl.exe`の具体的な扱いには依存しない。
 
 ## 層をまたぐ責務分担
 
@@ -27,7 +28,7 @@
 - **Infrastructure** — `WslEnvironmentProbe`（`wsl --version`出力とwslc有無から事実を観測）、
   `WslConfigResourceLimitsStore`（`.wslconfig`の`[wsl2]`を読み書き）。実際のプロセス起動・ファイルI/Oは
   低レベルseam（`IWslCommandRunner`/`IWslcExecutableProbe`/`IWslConfigFileAccessor`）に隔離する。
-- **Presentation** — `SettingsViewModel`と`SettingsPage`。
+- **Presentation** — アプリ寿命のruntime/shared store、pure reducer、Reactor ComponentとWinUI host。
 
 ## SettingsService（要件ポリシーとオーケストレーション）
 
@@ -76,24 +77,18 @@
 - 実ファイルは`IWslConfigFileAccessor`が`%USERPROFILE%\.wslconfig`に対して原子的に書く。
   一意な一時ファイル名（GUID付き）へ書き出してから`Move`で置換し、書き込みが衝突しないようにする。
 
-## SettingsViewModel の状態管理
+## 共有状態と操作の所有
 
-- 連携状態: `WslVersionText`（未検出時は`NotDetectedText`）、`IsWslContainersAvailable`、
-  `MeetsRequirements`、`IsWslDetected`。派生:
-  `CanEditResourceLimits => MeetsRequirements && HasLoadedResourceLimits && !IsSaving`、
-  `IsRequirementsWarningVisible => HasCheckedRequirements && !MeetsRequirements`。
-  `HasLoadedResourceLimits`はリソース制限の読み込みに成功したときのみ真になり、読み込み失敗時に
-  空欄・古い入力で`.wslconfig`を上書きしてしまうのを防ぐ。
-- 入力: `MemoryMegabytesInput` / `ProcessorCountInput`（TwoWayの文字列、空欄はWSL既定=`null`）。
-- メッセージ: `ErrorMessage` / `StatusMessage` と対応する可視フラグ。`IsLoading` / `IsSaving`。
-- `RefreshAsync`は開始時に`HasLoadedResourceLimits`を偽へ戻し、連携状態を取得して各プロパティへ反映、
-  `HasCheckedRequirements`を立ててから現在のリソース制限を読み込み、成功時にのみ`HasLoadedResourceLimits`を
-  立てる。失敗時は`ErrorMessage`に例外メッセージを設定する（リソース読込に失敗した状態では編集不可）。
-- `SaveAsync`は要件未達なら何もせず案内、非空かつ非整数または0以下なら不正入力エラー（サービス未呼び出し）。
-  正常時は保存後にstoreから再読込して入力欄を正規化表示し（例: `08192`→`8192`）、保存済みメッセージを表示する。
-- `ResetAsync`は要件未達なら何もせず案内、正常時はリセット後に再読込して入力欄を空にし、リセット済み
-  メッセージを表示する。
-- 入力の解析・表示は`CultureInfo.CurrentCulture`を用いる。
+連携状態、入力、busy/error/statusはアプリ寿命のimmutable snapshotに保持する。
+pure reducerはI/OやWinUI参照を持たず、変更のないsnapshotはidentityを維持する。
+購読通知は状態の再読を促すものであり、個々の遷移をUIへ配送するqueueではない。
+
+非同期の取得・保存・リセットはruntime ownerが単一実行として管理する。
+runtimeによる状態変更と購読通知は既存UI dispatcher上で行い、その完了を待ってから次の操作へ進む。
+queueへの送信成功だけを状態変更の完了として扱わず、callbackの失敗も呼び出し元へ伝える。
+書き込みには要件充足と直近の読込成功が必要であり、取得失敗や保存後の再読失敗を
+空欄・古い入力による上書き許可へ変換しない。失敗は共有状態へ明示し、
+再取得による回復を可能にする。入力の解析・表示には現在のcultureを使用する。
 
 ## 反映と再起動の案内（ADR-0011）
 
@@ -102,15 +97,15 @@
 - 保存/リセット成功時のステータスメッセージには、変更反映のためWSLの再起動（`wsl --shutdown`）が
   必要である旨を含める。
 
-## SettingsPage（View）
+## Reactor ComponentとWinUI host
 
-- ヘッダー（4pxアクセントバー付きカード）、アプリ情報カード（アプリ表示名、目的文、アプリバージョン）、連携状態カード
-  （WSLバージョン表示、wslc利用可否、要件未達時の警告`InfoBar`）、リソース制限カード（メモリ/プロセッサ入力、Save/Resetボタン、
-  `CanEditResourceLimits`で有効化）、エラー`InfoBar`と成功`InfoBar`で構成する。
-- 入力欄は`Mode=TwoWay, UpdateSourceTrigger=PropertyChanged`でバインドし、空欄=WSL既定であることを
-  ヒントで示す。
-- Saveボタンは`SaveCommand`にバインドし、Resetボタンは`ContentDialog`で確認を取ってから
-  `ResetCommand`を実行する。
-- ページはDIコンテナから`SettingsViewModel`を解決し、`Loaded`で`RefreshCommand`を実行する。
-- 全操作コントロールに`AutomationProperties.AutomationId`を付与し、ユーザー向け文字列は`x:Uid`で
-  ローカライズリソースから供給する。
+ComponentはHooksでsnapshotを購読し、controlled inputとID付きの操作を構築する。
+入力は同じUI turnの保存より前に共有状態へ反映し、controlled renderのechoを入力として扱わない。
+同じコントロールのcaretを維持し、hostのterminal破棄で購読とnative input bridgeを解放する。
+
+ページhostはComposition Rootからruntimeを解決し、表示時の取得とXamlRoot付きの確認ダイアログを担当する。
+一時Unloadedではhostを解放しない。ページの置換やWindow終了はterminalな解放とし、
+確認中のダイアログも閉じる。破棄済みの画面の確認結果から書き込みを開始しない。
+
+表示文字列は既存`.resw`とResourceLoader、material・corner・contrastは既存WinUI theme resourcesを使う。
+既存のAutomationIdとkeyboard操作を維持し、画面寿命を共有状態や非同期操作の寿命と混同しない。

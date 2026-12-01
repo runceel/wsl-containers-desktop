@@ -308,8 +308,8 @@ foreach ($arch in $resolvedArchs) {
 
     # `dotnet publish` produces the self-contained layout (with AppxManifest.xml
     # token-replaced) under -o. Trimming is forcibly disabled: WinUI 3 /
-    # CommunityToolkit.Mvvm reflection-heavy code paths are not fully
-    # trim-safe. GenerateAppxPackageOnBuild=false ensures MSBuild does not try
+    # third-party XAML metadata are validated on this untrimmed Store path.
+    # GenerateAppxPackageOnBuild=false ensures MSBuild does not try
     # to invoke MakeAppx itself -- `winapp package` below owns that step.
     $dotnetArgs = @(
         'publish', $projectFile

@@ -42,7 +42,7 @@ The repository follows a clean architecture-oriented four-layer structure:
 | Domain | Entities, value objects, and domain rules |
 | Application | Use cases and interfaces for external dependencies |
 | Infrastructure | `wslc` CLI integration and concrete system I/O |
-| Presentation | WinUI views, view models, navigation, localization, and DI composition |
+| Presentation | Reactor components/Hooks for all screens, immutable shared state and runtime owners, WinUI hosts/interop, navigation, localization, and DI composition |
 
 See [`docs/design/architecture-overview.md`](docs/design/architecture-overview.md) for the
 current architecture snapshot and [ADR-0005](docs/adr/0005-adopt-clean-architecture-layering.md)
@@ -61,8 +61,10 @@ for the layering decision.
 ## Development with AI coding agents
 
 This repository is designed to be developed with GitHub Copilot CLI and other AI coding
-agents. Agent operating rules, including the required feature workflow, TDD policy, ADR
-handling, and model routing, are documented in [`AGENTS.md`](AGENTS.md).
+agents. Lightweight TDD, ADR, design principles, and runtime-first model selection are
+documented in [`AGENTS.md`](AGENTS.md). There are no repository-specific agents. Important
+changes receive an independent read-only review using built-in agents when needed; the
+only repository-specific skill is the Store release procedure.
 
 ## Building and testing
 

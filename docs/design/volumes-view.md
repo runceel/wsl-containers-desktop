@@ -1,66 +1,39 @@
-# Presentation層: ボリューム一覧ViewModelの状態管理
+# Presentation層: ボリューム一覧のReactor表示と共有状態
 
-> このドキュメントは現時点のスナップショットです。経緯・検討過程は書きません。
+## 責務と依存
 
-## 概要
+ボリューム画面はReactor Component/Hooks、immutable shared stateとpure reducer、
+アプリ寿命のruntime ownerで構成する。Application層の`IVolumeManagementService`だけを経由して
+取得・作成・削除を行い、WSL/CLIの具体的な実装には依存しない。
+採用判断は[ADR-0023](../adr/0023-adopt-reactor-with-virtualized-winui-tables.md)を参照する。
 
-`VolumesViewModel`（`ViewModels/VolumesViewModel.cs`）は、ローカルボリューム一覧の取得、新規作成、
-不要ボリュームの削除を担うViewModel。Application層の`IVolumeManagementService`にのみ依存し、
-`wslc` CLIの具体的な呼び出し方法には依存しない。
+共有状態は一覧・入力・操作中のidentity・error/statusを所有する。行のidentityはボリューム名であり、
+使用状況やドライバーの更新で変えない。変更のないimmutable行は再利用し、backendの可変collectionを
+共有状態へ持ち込まない。操作中の状態は行controlや仮想化の寿命から独立する。
 
-## 一覧UI
+## 表とhost
 
-- `VolumesPage`はローカルボリューム一覧を表示する。各行は`VolumeRowViewModel`で、ボリューム名、
-  ドライバー、作成日時、使用状況、削除操作を表示する。
-- 表形式の`ListView`は`TableListViewItemStyle`で行コンテンツを横方向いっぱいに広げ、ヘッダーGridと
-  行Gridの水平paddingを揃える。メタデータ領域と幅`120`の削除操作領域を分離し、ヘッダーと行で
-  同じ固定幅を予約する。
-- Application resourcesの`VolumesTableColumnLayout`をヘッダーと行で共有し、名前・ドライバー・
-  作成日時・使用状況の列幅を同期する。`TableColumnSplitter`は拡張側で境界に接する列を広げ、
-  縮小側の全列を境界に近い順に最小幅まで縮める。各列に最大幅は設けず、星幅の使用状況列を
-  リサイズ後も星幅として維持する。
-  変更した幅はページ遷移後も同じプロセス内で維持する。
-  共通の表レイアウト規則は[UI / ビジュアルデザイン方針](design-policy.md#表形式一覧)、
-  採用判断は[ADR-0018](../adr/0018-adopt-resizable-table-layouts-with-fixed-action-rails.md)を参照。
-- 使用状況は、参照中コンテナ名がある場合はコンテナ名をカンマ区切りで表示し、参照がない場合は
-  `Unused`として表示する。
-- 参照中ボリュームの削除ボタンは無効化する。
-- `Volumes`が空の場合は空状態テキストを表示する。
+typed Reactor ListViewと共通のnative table adapterを使用し、headerは仮想化対象の外に置く。
+既存の列幅・Star・固定action rail・splitter・clip・theme resources・UIA identityを維持する。
+Application resourcesの列幅を共有するため、ページ再訪でresizeを初期化しない。
+共通方針は[UI / ビジュアルデザイン方針](design-policy.md#表形式一覧)を参照する。
 
-## 更新とエラー表示
+WinUI Pageはhostと削除確認ダイアログだけを所有する。一時Unloadedではhostを破棄しない。
+ページ置換時は購読とダイアログを解放するが、共有状態や進行中の業務操作は終了させない。
+削除確認はCloseを既定とし、Primaryで承認されたidentityだけをruntimeへ渡す。
+入力同期は利用者の編集とプログラムによる反映を区別し、遅れた描画から共有入力へ逆流させない。
 
-- `RefreshAsync`は`IVolumeManagementService.GetVolumesAsync`で最新状態を取得し、成功時に`Volumes`を
-  差分更新する（`ObservableCollectionReconciler.Reconcile`。`Clear()` を使わず既存の行インスタンスを
-  維持し、追加・削除・並び替えのみを適用するため `ListView` の Reset を避けられる。詳細は
-  [ADR-0013](../adr/0013-adopt-differential-updates-for-list-views.md)）。行キーは表示・使用する
-  フィールドを連結した構造的な文字列キー（`Name ∣ Driver ∣ CreatedAt ∣ 参照コンテナ名の連結`）で、
-  内容が変われば別キーとして当該行のみ作り直す。`record` の自動等価は `IReadOnlyList<string>` を
-  参照比較するため、ドメインレコードを直接キーにはしない。
-- 更新失敗時は既存の一覧を保持し、`ErrorMessage`に例外メッセージを設定する。
-- 新しい操作を開始する際は古い成功メッセージをクリアし、エラーと成功メッセージが矛盾して同時表示されない
-  ようにする。
+## 非同期操作の不変条件
 
-## 作成操作
+runtimeは操作taskとキャンセルを所有し、共有状態の変更はUI dispatcherで直列化する。
+終了は新規操作を拒否して既存操作をjoinする。キャンセルを無視するserviceも待機し、
+終了後の結果を公開しない。実際の遅延失敗は終了taskへ報告する。
 
-- `NewVolumeName`はユーザーが入力したボリューム名を保持する。`VolumesPage`のTextBoxは
-  `Mode=TwoWay, UpdateSourceTrigger=PropertyChanged`でバインドする。
-- `NewVolumeName`が空または空白だけの場合、`CreateAsync`はApplication層を呼び出さず、入力必須エラーを
-  `ErrorMessage`として表示する。
-- `CreateAsync`は開始時に`IsCreating`を`true`にし、入力欄とCreateボタンを無効化し、
-  `ProgressRing`を表示する。
-- 作成成功後は`NewVolumeName`を空にし、成功メッセージを表示してから一覧を再取得する。
-- 作成失敗時は入力値と既存一覧を保持し、`ErrorMessage`に失敗理由を表示する。
+一覧は最新requestかつ対応するmutation世代の結果だけを採用する。逆順に完了したqueryや、
+削除を跨いだ古いqueryから行を復活させない。作成・削除が重なって一覧反映を保留した場合は、
+最後のmutation後に再取得して収束する。取得失敗は既存一覧を保持して明示する。
 
-## 削除操作
-
-- `VolumesPage`の削除ボタンは、`ContentDialog`で確認を取ってから`VolumesViewModel.DeleteCommand`を実行する。
-- `DeleteAsync`は対象行の`IsBusy`を`true`にして二重操作を防ぎ、成功時はライブの`Volumes`から対象行を
-  取り除く。
-- `VolumeRowViewModel`が参照中として保持しているボリュームに対してはApplication層を呼び出さず、
-  参照中コンテナ名を含むエラーを表示する。
-- 削除直前のApplication層再評価で参照中と判定された場合は`VolumeInUseException`を捕捉し、
-  例外が保持する参照中コンテナ名をエラーとして表示する。
-- 削除は`wslc volume remove <name>`に委譲され、強制削除フラグは付けない。ランタイム不調や
-  Application層で推定できない参照中ボリュームの拒否は例外としてPresentation層へ伝播し、
-  `ErrorMessage`に表示する。
-- 削除失敗時は対象行を一覧に残し、`IsBusy`を解除する。
+作成は同時に1件、削除は同じidentityの二重実行を拒否する。作成失敗時は入力を保持し、
+成功時は送信した入力だけを消す。作成後の再取得失敗を成功表示で隠さない。
+参照中の行は削除を許可せず、Application層で再評価された参照中エラーも明示する。
+backendの強制削除やWSL設定変更はこの画面の責務に含めない。

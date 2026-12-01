@@ -24,6 +24,8 @@ internal sealed class FakeImageManagementService : IImageManagementService
 
     public TaskCompletionSource<bool>? PullGate { get; set; }
 
+    public TaskCompletionSource<bool>? DeleteGate { get; set; }
+
     public List<string> PullCalls { get; } = [];
 
     public List<string> DeleteCalls { get; } = [];
@@ -76,16 +78,20 @@ internal sealed class FakeImageManagementService : IImageManagementService
         await Task.CompletedTask;
     }
 
-    public Task DeleteAsync(string imageId, CancellationToken cancellationToken = default)
+    public async Task DeleteAsync(string imageId, CancellationToken cancellationToken = default)
     {
         DeleteCalls.Add(imageId);
         _useDeleteResultImages = true;
         _usePullResultImages = false;
+        if (DeleteGate is not null)
+        {
+            await DeleteGate.Task;
+        }
+
         if (DeleteException is not null)
         {
             throw DeleteException;
         }
 
-        return Task.CompletedTask;
     }
 }

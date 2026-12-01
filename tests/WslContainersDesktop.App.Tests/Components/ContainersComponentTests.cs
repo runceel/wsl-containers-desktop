@@ -1,0 +1,407 @@
+using System.Collections.Specialized;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.VisualStudio.TestTools.UnitTesting.AppContainer;
+using WslContainersDesktop.Domain;
+using WslContainersDesktop_App.Components;
+using WslContainersDesktop_App.Hosting;
+using WslContainersDesktop_App.State;
+using WslContainersDesktop_App.Tables;
+using WslContainersDesktop_App_Tests.Fakes;
+using WslContainersDesktop_App_Tests.State;
+using WslContainersDesktop_App_Tests.Testing;
+using static WslContainersDesktop_App_Tests.Testing.NativeUiTest;
+
+namespace WslContainersDesktop_App_Tests.Components;
+
+[TestClass]
+[DoNotParallelize]
+public sealed class ContainersComponentTests
+{
+    [UITestMethod]
+    public Task Render_UnknownState_LeavesStateEmptyWithoutLookingUpEmptyResource() => RunOnUIThreadAsync(async () =>
+    {
+        var service = new FakeContainerManagementService { DefaultContainers = [Row((ContainerState)99)] };
+        await using var sessions = new Sessions(service);
+        await sessions.List.RefreshAsync();
+        int emptyLookups = 0;
+        using var fixture = sessions.Mount(resource: key =>
+        {
+            if (key.Length == 0) emptyLookups++;
+            return $"localized:{key}";
+        });
+        await UntilAsync(() => Find<ListView>(fixture.Host, "LstContainers")?.Items.Count == 1);
+        await UntilAsync(() => Descendants(fixture.Host).OfType<Grid>().Any(grid =>
+            grid.ColumnDefinitions.Count == 7 && TableLayoutBehavior.GetRole(grid) == TableLayoutRole.Row));
+        Grid cells = Descendants(fixture.Host).OfType<Grid>().Single(grid =>
+            grid.ColumnDefinitions.Count == 7 && TableLayoutBehavior.GetRole(grid) == TableLayoutRole.Row);
+        Assert.AreEqual("", cells.Children.OfType<TextBlock>().ElementAt(2).Text);
+        Assert.AreEqual(0, emptyLookups);
+    });
+
+    [UITestMethod]
+    public Task Render_StartAndStop_PreservesNativeIdentityGeometryAndLocalizedBusyState() => RunOnUIThreadAsync(async () =>
+    {
+        var service = new FakeContainerManagementService
+        {
+            DefaultContainers = [Row(ContainerState.Stopped)],
+            StartAsyncGate = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            StartResult = Row(ContainerState.Running),
+            StopResult = Row(ContainerState.Stopped),
+        };
+        await using var sessions = new Sessions(service);
+        await sessions.List.RefreshAsync();
+        using var fixture = sessions.Mount();
+        await UntilAsync(() => Find<Button>(fixture.Host, "BtnStart_a") is not null);
+        ListView list = Find<ListView>(fixture.Host, "LstContainers")!;
+        ListViewItem item = Descendants(list).OfType<ListViewItem>().Single();
+        object source = list.ItemsSource;
+        int resets = 0;
+        ((INotifyCollectionChanged)source).CollectionChanged += (_, args) =>
+        {
+            if (args.Action == NotifyCollectionChangedAction.Reset) resets++;
+        };
+        foreach (string value in new[] { "alpha", "demo:v1", "localized:ContainerState_Stopped",
+            DateTimeOffset.UnixEpoch.LocalDateTime.ToString("yyyy-MM-dd HH:mm") })
+            Assert.IsTrue(Descendants(list).OfType<TextBlock>().Any(text => text.Text == value), value);
+        Assert.AreEqual(ListViewSelectionMode.None, list.SelectionMode);
+        Assert.AreSame(Application.Current.Resources["TableListViewItemStyle"], list.ItemContainerStyle);
+        Assert.IsTrue(Descendants(fixture.Host).OfType<Grid>()
+            .Any(grid => grid.ColumnDefinitions.Count == 2 && grid.ColumnDefinitions[1].Width.Value == 96));
+        Grid[] metadata = Descendants(fixture.Host).OfType<Grid>()
+            .Where(grid => grid.ColumnDefinitions.Count == 7).ToArray();
+        Assert.HasCount(2, metadata);
+        foreach (Grid cells in metadata)
+        {
+            Assert.IsNotNull(TableLayoutBehavior.GetLayout(cells));
+            Assert.IsTrue(ClipToBoundsBehavior.GetIsEnabled(cells));
+            CollectionAssert.AreEqual(new[] { 0, 1, 2, 3 }, cells.ColumnDefinitions
+                .Where((_, index) => index % 2 == 0).Select(TableLayoutBehavior.GetColumnIndex).ToArray());
+            Assert.IsTrue(cells.ColumnDefinitions.Where((_, index) => index % 2 == 1)
+                .All(column => column.Width.Value == 8));
+            var outer = (Grid)VisualTreeHelper.GetParent(cells);
+            Assert.AreEqual(new Thickness(12, 8, 12, 8), outer.Padding);
+            Assert.AreEqual(12d, outer.ColumnSpacing);
+            Assert.AreEqual(HorizontalAlignment.Stretch, outer.HorizontalAlignment);
+            Assert.AreEqual(96d, outer.ColumnDefinitions[1].Width.Value);
+        }
+        Grid header = metadata.Single(grid => TableLayoutBehavior.GetRole(grid) == TableLayoutRole.Header);
+        Assert.HasCount(3, header.Children.OfType<TableColumnSplitter>());
+        Assert.IsFalse(Descendants(list).Contains(header));
+        TableColumnSplitter splitter = Find<TableColumnSplitter>(fixture.Host, "SpltContainersNameImage")!;
+        Assert.AreEqual("localized:SpltContainersNameImage.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name",
+            AutomationProperties.GetName(splitter));
+        Button start = Find<Button>(list, "BtnStart_a")!;
+        Assert.IsInstanceOfType<SymbolIcon>(start.Content);
+        Assert.AreEqual(Symbol.Play, ((SymbolIcon)start.Content).Symbol);
+        Button stop = Find<Button>(list, "BtnStop_a")!;
+        Assert.AreEqual(Symbol.Stop, ((SymbolIcon)stop.Content).Symbol);
+        foreach (Button button in new[] { start, stop, Find<Button>(list, "BtnMoreActions_a")! })
+        {
+            Assert.IsGreaterThanOrEqualTo(40d, button.MinWidth);
+            Assert.IsGreaterThanOrEqualTo(40d, button.MinHeight);
+        }
+        Assert.AreEqual("localized:BtnStart.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name",
+            AutomationProperties.GetName(start));
+        Assert.AreEqual("localized:BtnStart.[using:Microsoft.UI.Xaml.Controls]ToolTipService.ToolTip",
+            ToolTipService.GetToolTip(start));
+        Invoke(start);
+        await UntilAsync(() => service.StartCalls.Count == 1 && !start.IsEnabled &&
+            Descendants(list).OfType<TextBlock>().Any(text => text.Text == "localized:ContainerState_Starting"));
+        Assert.AreEqual(Visibility.Visible, start.Visibility);
+        Assert.AreEqual(Visibility.Collapsed, Find<Button>(list, "BtnStop_a")!.Visibility);
+        service.DefaultContainers = [Row(ContainerState.Running)];
+        service.StartAsyncGate.SetResult(Row(ContainerState.Running));
+        await UntilAsync(() => Find<Button>(list, "BtnStop_a") is { IsEnabled: true, Visibility: Visibility.Visible });
+        Assert.AreSame(item, Descendants(list).OfType<ListViewItem>().Single());
+        Assert.AreSame(source, list.ItemsSource);
+        Assert.AreEqual(0, resets);
+        service.DefaultContainers = [Row(ContainerState.Stopped)];
+        Invoke(Find<Button>(list, "BtnStop_a")!);
+        await UntilAsync(() => service.StopCalls.Count == 1 && start.Visibility == Visibility.Visible);
+        service.DefaultContainers = [];
+        await sessions.List.RefreshAsync();
+        await UntilAsync(() => Find<TextBlock>(fixture.Host, "TxtEmptyStateTitle")?.Visibility == Visibility.Visible);
+        Assert.AreEqual("localized:TxtEmptyStateDescription.Text",
+            Find<TextBlock>(fixture.Host, "TxtEmptyStateDescription")!.Text);
+    });
+
+    [UITestMethod]
+    public Task Render_OpenAuxiliaryPanels_PreservesAllSixLayerSurfacesOverMica() => RunOnUIThreadAsync(async () =>
+    {
+        var service = new FakeContainerManagementService
+        {
+            DefaultContainers = [Row(ContainerState.Stopped)],
+            ContainerDetail = ContainerDetailsStateTests.Detail(),
+            ExecSession = new FakeContainerExecSession(),
+        };
+        await using var sessions = new Sessions(service);
+        await sessions.List.RefreshAsync();
+        await sessions.Details.OpenAsync("a");
+        await sessions.Logs.OpenAsync("a");
+        await sessions.Shell.OpenAsync("a");
+        using var fixture = sessions.Mount();
+        await UntilAsync(() => Find<Button>(fixture.Host, "BtnCloseShell") is not null);
+        var normalStyle = (Style)Application.Current.Resources["WslContainersSurfaceStyle"];
+        var accentStyle = (Style)Application.Current.Resources["WslContainersAccentSurfaceStyle"];
+        Border[] surfaces = Descendants(fixture.Host).OfType<Border>()
+            .Where(border => border.Style == normalStyle || border.Style == accentStyle).ToArray();
+        Assert.HasCount(6, surfaces);
+        foreach (Border surface in surfaces)
+            Assert.AreSame(Application.Current.Resources["LayerFillColorDefaultBrush"], surface.Background);
+    });
+
+    [UITestMethod]
+    public Task MoreActions_ShellAndRestart_RouteIdsAndDisableBusyRowWithoutResettingAnchor() => RunOnUIThreadAsync(async () =>
+    {
+        var exec = new FakeContainerExecSession();
+        var service = new FakeContainerManagementService
+        {
+            DefaultContainers = [Row(ContainerState.Running)],
+            ExecSession = exec,
+            RestartAsyncGate = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            RestartResult = Row(ContainerState.Running),
+        };
+        await using var sessions = new Sessions(service);
+        await sessions.List.RefreshAsync();
+        using var fixture = sessions.Mount();
+        await UntilAsync(() => Find<Button>(fixture.Host, "BtnMoreActions_a")?.Flyout is MenuFlyout);
+        Button more = Find<Button>(fixture.Host, "BtnMoreActions_a")!;
+        var menu = (MenuFlyout)more.Flyout;
+        Assert.AreEqual(Visibility.Visible, menu.Items[3].Visibility);
+        Assert.AreEqual(Visibility.Collapsed, menu.Items[4].Visibility);
+        await InvokeMenuAsync(more, "MenuShell_a", () => service.OpenExecSessionCalls.Count == 1);
+        await UntilAsync(() => sessions.Shell.Store.GetSnapshot().IsConnected);
+        Assert.AreEqual("a", service.OpenExecSessionCalls.Single());
+        await InvokeMenuAsync(more, "MenuRestart_a", () => service.RestartCalls.Count == 1);
+        await UntilAsync(() => !Find<Button>(fixture.Host, "BtnStop_a")!.IsEnabled);
+        Assert.AreEqual("a", service.RestartCalls.Single());
+        Assert.AreEqual(Visibility.Collapsed, menu.Items[3].Visibility);
+        Assert.AreEqual(Visibility.Collapsed, menu.Items[4].Visibility);
+        Assert.AreEqual(Visibility.Visible, Find<Button>(fixture.Host, "BtnStop_a")!.Visibility);
+        service.RestartAsyncGate.SetResult(Row(ContainerState.Running));
+        await UntilAsync(() => Find<Button>(fixture.Host, "BtnStop_a")!.IsEnabled);
+        Assert.AreSame(more, Find<Button>(fixture.Host, "BtnMoreActions_a"));
+    });
+
+    [UITestMethod]
+    public Task MoreActions_NativeMenu_RoutesIdsAndPreservesSidePaneAndDeleteConfirmation() => RunOnUIThreadAsync(async () =>
+    {
+        var service = new FakeContainerManagementService { DefaultContainers = [Row(ContainerState.Stopped)] };
+        await using var sessions = new Sessions(service);
+        await sessions.List.RefreshAsync();
+        bool accept = false;
+        var confirmations = new List<string>();
+        using var fixture = sessions.Mount(row =>
+        {
+            confirmations.Add(row.Id);
+            return Task.FromResult(accept);
+        });
+        await UntilAsync(() => Find<Button>(fixture.Host, "BtnMoreActions_a")?.Flyout is MenuFlyout);
+        Button more = Find<Button>(fixture.Host, "BtnMoreActions_a")!;
+        MenuFlyout menu = (MenuFlyout)more.Flyout;
+        CollectionAssert.AreEqual(new[] { "MenuDetails_a", "MenuShell_a", "MenuLogs_a", "MenuRestart_a", "MenuDelete_a" },
+            menu.Items.Select(AutomationProperties.GetAutomationId).ToArray());
+        CollectionAssert.AreEqual(new[] { "Details", "Shell", "Logs", "Restart", "Delete" }
+            .Select(name => $"localized:Menu{name}.Text").ToArray(),
+            menu.Items.Cast<MenuFlyoutItem>().Select(item => item.Text).ToArray());
+        Assert.AreEqual(Visibility.Collapsed, menu.Items[3].Visibility);
+        await InvokeMenuAsync(more, "MenuDetails_a", () => service.GetContainerDetailCalls.Count == 1);
+        await UntilAsync(() => sessions.Details.Store.GetSnapshot().IsVisible);
+        Assert.AreEqual("a", service.GetContainerDetailCalls.Single());
+        await UntilAsync(() => Descendants(fixture.Host).OfType<ScrollViewer>()
+            .Any(view => view.Width == 420 && view.Visibility == Visibility.Visible));
+        Assert.AreSame(more, Find<Button>(fixture.Host, "BtnMoreActions_a"), "Opening details must retain the row action anchor.");
+        await InvokeMenuAsync(more, "MenuLogs_a", () => service.GetContainerLogsCalls.Count == 1);
+        await UntilAsync(() => sessions.Logs.Store.GetSnapshot().IsVisible);
+        Assert.AreEqual("a", service.GetContainerLogsCalls.Single());
+        await InvokeMenuAsync(more, "MenuDelete_a", () => confirmations.Count == 1);
+        await UntilAsync(() => confirmations.Count == 1);
+        Assert.IsEmpty(service.DeleteCalls);
+        accept = true;
+        await InvokeMenuAsync(more, "MenuDelete_a", () => confirmations.Count == 2);
+        await UntilAsync(() => service.DeleteCalls.Count == 1 && sessions.List.Store.GetSnapshot().IsEmpty);
+        Assert.AreEqual("a", service.DeleteCalls.Single());
+        fixture.Dispose();
+        Assert.IsFalse(sessions.List.IsShuttingDown);
+    });
+
+    [UITestMethod]
+    public Task MoreActions_KnownStoppedDetail_DoesNotOpenOrReuseShellSession() => RunOnUIThreadAsync(async () =>
+    {
+        foreach (bool connected in new[] { false, true })
+        {
+            var exec = new FakeContainerExecSession();
+            var service = new FakeContainerManagementService
+            {
+                DefaultContainers = [Row(ContainerState.Stopped)],
+                ContainerDetail = ContainerDetailsStateTests.Detail(),
+                ExecSession = exec,
+            };
+            await using var sessions = new Sessions(service);
+            await sessions.List.RefreshAsync();
+            if (connected) await sessions.Shell.OpenAsync("a");
+            await sessions.Details.OpenAsync("a");
+            using var fixture = sessions.Mount();
+            await UntilAsync(() => Find<Button>(fixture.Host, "BtnMoreActions_a")?.Flyout is MenuFlyout);
+            await InvokeMenuAsync(Find<Button>(fixture.Host, "BtnMoreActions_a")!, "MenuShell_a", () => true);
+            await UntilAsync(() => sessions.Shell.Store.GetSnapshot().IsError);
+            Assert.IsFalse(sessions.Shell.Store.GetSnapshot().IsConnected);
+            Assert.IsTrue(sessions.Shell.Store.GetSnapshot().IsVisible);
+            Assert.AreEqual("This container is stopped. Start it before opening a shell.",
+                sessions.Shell.Store.GetSnapshot().StatusMessage);
+            Assert.HasCount(connected ? 1 : 0, service.OpenExecSessionCalls);
+            Assert.AreEqual(connected ? 1 : 0, exec.CloseCount);
+        }
+    });
+
+    [UITestMethod]
+    public Task Dispose_PendingDelete_RejectsLateAcceptanceAndDetachesMenu() => RunOnUIThreadAsync(async () =>
+    {
+        var service = new FakeContainerManagementService { DefaultContainers = [Row(ContainerState.Stopped)] };
+        await using var sessions = new Sessions(service);
+        await sessions.List.RefreshAsync();
+        var result = new TaskCompletionSource<bool>();
+        bool requested = false;
+        using var fixture = sessions.Mount(_ =>
+        {
+            requested = true;
+            return result.Task;
+        });
+        await UntilAsync(() => Find<Button>(fixture.Host, "BtnMoreActions_a")?.Flyout is MenuFlyout);
+        Button more = Find<Button>(fixture.Host, "BtnMoreActions_a")!;
+        await InvokeMenuAsync(more, "MenuDelete_a", () => requested);
+        await UntilAsync(() => requested);
+        fixture.Dispose();
+        result.SetResult(true);
+        await Task.Yield();
+        Assert.IsEmpty(service.DeleteCalls);
+        Assert.IsNull(more.Flyout);
+        Assert.IsFalse(sessions.List.IsShuttingDown);
+    });
+
+    [UITestMethod]
+    public Task Page_DeleteDialog_CloseCancelsAndDisposeDismissesWithoutStoppingSessions() => TestPageDeleteAsync(false);
+
+    [UITestMethod]
+    public Task Page_DeleteDialog_PrimaryDeletesWithCloseDefault() => TestPageDeleteAsync(true);
+
+    private static Task TestPageDeleteAsync(bool accept) => RunOnUIThreadAsync(async () =>
+    {
+        var service = new FakeContainerManagementService { DefaultContainers = [Row(ContainerState.Stopped)] };
+        await using var sessions = new Sessions(service);
+        using var fixture = new PageFixture(sessions);
+        await UntilAsync(() => Find<Button>(fixture.Page, "BtnMoreActions_a") is not null);
+        Button more = Find<Button>(fixture.Page, "BtnMoreActions_a")!;
+        await InvokeMenuAsync(more, "MenuDelete_a", () => Dialog(fixture.Page) is not null);
+        ContentDialog dialog = Dialog(fixture.Page)!;
+        Assert.AreEqual(ContentDialogButton.Close, dialog.DefaultButton);
+        Assert.AreEqual("localized:DeleteConfirmationDialog_Title", dialog.Title);
+        await PressDialogButtonAsync(dialog, accept ? "PrimaryButton" : "CloseButton");
+        if (accept)
+            await UntilAsync(() => service.DeleteCalls.Count == 1 && sessions.List.Store.GetSnapshot().IsEmpty);
+        else
+        {
+            Assert.IsEmpty(service.DeleteCalls);
+            await InvokeMenuAsync(more, "MenuDelete_a", () => Dialog(fixture.Page) is not null);
+            fixture.Page.Dispose();
+            await UntilAsync(() => Dialog(fixture.Page) is null);
+            Assert.IsEmpty(service.DeleteCalls);
+        }
+        Assert.IsFalse(sessions.List.IsShuttingDown);
+        Assert.IsFalse(sessions.Logs.IsShuttingDown);
+        Assert.IsFalse(sessions.Shell.IsShuttingDown);
+    });
+
+    private static ContentDialog? Dialog(ContainersScreenHost page) =>
+        VisualTreeHelper.GetOpenPopupsForXamlRoot(page.XamlRoot)
+            .Select(popup => Find<ContentDialog>(popup.Child, "DeleteConfirmationDialog")).FirstOrDefault(dialog => dialog is not null);
+
+    private static async Task PressDialogButtonAsync(ContentDialog dialog, string name)
+    {
+        await UntilAsync(() => Descendants(dialog).OfType<Button>().Any(button => button.Name == name && button.IsEnabled));
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Closed(ContentDialog sender, ContentDialogClosedEventArgs args) => closed.TrySetResult();
+        dialog.Closed += Closed;
+        try
+        {
+            Invoke(Descendants(dialog).OfType<Button>().Single(button => button.Name == name));
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        finally { dialog.Closed -= Closed; }
+    }
+
+    private static Container Row(ContainerState state) => new("a", "alpha", "demo:v1", state, DateTimeOffset.UnixEpoch);
+    private static T? Find<T>(DependencyObject root, string id) where T : FrameworkElement =>
+        Descendants(root).OfType<T>().FirstOrDefault(element => AutomationProperties.GetAutomationId(element) == id);
+    private static void Invoke(FrameworkElement element) =>
+        ((IInvokeProvider)FrameworkElementAutomationPeer.CreatePeerForElement(element).GetPattern(PatternInterface.Invoke)).Invoke();
+    private static async Task InvokeMenuAsync(Button button, string id, Func<bool> invoked)
+    {
+        var menu = (MenuFlyout)button.Flyout;
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Opened(object? sender, object args) => opened.TrySetResult();
+        void Closed(object? sender, object args) => closed.TrySetResult();
+        menu.Opened += Opened;
+        menu.Closed += Closed;
+        try
+        {
+            Invoke(button);
+            await UntilAsync(() => opened.Task.IsCompleted,
+                () => $"{id}: loaded={button.IsLoaded}, enabled={button.IsEnabled}, visible={button.Visibility}, width={button.ActualWidth}, menuOwned={ReferenceEquals(menu, button.Flyout)}, origin={button.TransformToVisual(null).TransformPoint(default)}, root={button.XamlRoot.Size}");
+            Invoke(menu.Items.Single(item => AutomationProperties.GetAutomationId(item) == id));
+            await UntilAsync(invoked);
+            menu.Hide();
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        finally
+        {
+            menu.Closed -= Closed;
+            menu.Opened -= Opened;
+            if (menu.IsOpen) menu.Hide();
+        }
+    }
+
+    private sealed class Sessions(FakeContainerManagementService service) : IAsyncDisposable
+    {
+        internal ContainerListRuntime List { get; } = new(service);
+        internal ContainerDetailsRuntime Details { get; } = new(service);
+        internal ContainerLogsRuntime Logs { get; } = new(service);
+        internal ContainerShellRuntime Shell { get; } = new(service);
+        internal ReactorComponentFixture Mount(Func<Container, Task<bool>>? confirm = null,
+            Func<string, string>? resource = null) =>
+            new(new ContainersComponent(List, Details, Logs, Shell,
+                TableColumnLayoutCatalog.Create(TableLayoutPreset.Containers),
+                resource ?? (key => key == "BtnMoreActions.Content" ? "\u2026" : $"localized:{key}"),
+                confirm ?? (_ => Task.FromResult(false)), () => { }, () => { }));
+        public async ValueTask DisposeAsync() =>
+            await Task.WhenAll(List.ShutdownAsync(), Details.ShutdownAsync(), Logs.ShutdownAsync(), Shell.ShutdownAsync());
+    }
+
+    private sealed class PageFixture : IDisposable
+    {
+        private readonly ThemeResourceFixture _resources = new();
+        private readonly Window _window;
+        internal ContainersScreenHost Page { get; }
+        internal PageFixture(Sessions sessions)
+        {
+            Page = new(sessions.List, sessions.Details, sessions.Logs, sessions.Shell,
+                TableColumnLayoutCatalog.Create(TableLayoutPreset.Containers),
+                key => key == "BtnMoreActions.Content" ? "\u2026" : $"localized:{key}", () => { }, () => { });
+            _window = new Window { Content = Page };
+            _window.Activate();
+            _window.AppWindow.Hide();
+        }
+        public void Dispose()
+        {
+            Page.Dispose();
+            _window.Close();
+            _resources.Dispose();
+        }
+    }
+}

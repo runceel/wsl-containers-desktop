@@ -17,7 +17,7 @@
 | `tests/WslContainersDesktop.Domain.Tests` | MSTest | Domain層の単体テスト |
 | `tests/WslContainersDesktop.Application.Tests` | MSTest | Application層の単体テスト |
 | `tests/WslContainersDesktop.Infrastructure.Tests` | MSTest | Infrastructure層のCLIクライアント/ランナー単体テスト |
-| `tests/WslContainersDesktop.App.Tests` | MSTest | Presentation層（ナビゲーション制御・コンテナ管理コンポーネント・イメージ/ボリューム/ネットワーク一覧ViewModel）の単体テスト |
+| `tests/WslContainersDesktop.App.Tests` | MSTest | Presentation層の状態/runtime、Reactor native UIとナビゲーションのテスト |
 
 現在の主要な振る舞いは、コンテナ一覧取得、起動・停止・再起動・削除、詳細情報表示、ログの
 スナップショット表示とライブ追跡、稼働中コンテナへの対話的execシェル、イメージ一覧取得、
@@ -29,7 +29,7 @@
 
 ```mermaid
 flowchart TB
-    Presentation["Presentation<br/>(WinUI 3 View / ViewModel, DI構成)"]
+    Presentation["Presentation<br/>(Reactor / WinUI 3 host / state / runtime, DI構成)"]
     Infrastructure["Infrastructure<br/>(WSL・コンテナランタイムとの通信, 永続化)"]
     Application["Application<br/>(ユースケース, 外部連携の抽象/インターフェース)"]
     Domain["Domain<br/>(エンティティ, 値オブジェクト, ドメインルール)"]
@@ -163,32 +163,41 @@ flowchart TB
 
 ### Presentation
 
-- WinUI 3のView（XAML）とViewModel（MVVM、CommunityToolkit.Mvvm使用）。
+- Dashboard・Settings・Images・Volumes・Networks・ContainersとLogs/Shellの本文は、
+  Reactor Component/Hooks、immutable shared stateとruntime ownerで構成する。
+  ShellもReactorで構築し、選択とadaptive pane状態をimmutable sessionで共有する。
+  Frame/Page registryは使わず、型付きrouteからComponentを構成する。
+- Microsoft.UI.Reactorは`0.1.0-preview.18`を固定参照し、WinUIAnalyzerを開発時依存として使用する。
+  既存のListView＋Gridと列幅/固定レールの契約を維持し、Experimental TableViewは導入しない
+  （[ADR-0023](../adr/0023-adopt-reactor-with-virtualized-winui-tables.md)）。
 - アプリのエントリポイントとDIコンテナ構成（Infrastructureの実装をApplicationの抽象へ束縛する）。
   `App.xaml.cs`をComposition Rootとし、`Microsoft.Extensions.DependencyInjection`でApplicationの抽象と
   Infrastructure実装を結びつける（[ADR-0010](../adr/0010-adopt-di-container-for-presentation.md)）。
-- ViewModelはApplication層のユースケース/抽象にのみ依存し、Infrastructureの具象クラスを直接参照しない。
+- 状態とruntimeはApplication層のユースケース/抽象にのみ依存し、Infrastructureの具象クラスを直接参照しない。
 - ナビゲーション基盤・ローカライズ基盤の詳細は
   [`docs/design/presentation-navigation.md`](presentation-navigation.md) を参照。
-- ダッシュボード（概要）画面ViewModelのサマリ件数・稼働中コンテナのリソース使用量表示・遷移導線の詳細は
+- Dashboardのサマリ件数・稼働中コンテナのリソース使用量表示・共有ナビゲーション導線の詳細は
   [`docs/design/dashboard-view.md`](dashboard-view.md) を参照。
-- コンテナ一覧ViewModelの状態管理とログ表示の詳細は
+- コンテナの共有状態、runtime ownerとログ表示の詳細は
   [`docs/design/containers-view.md`](containers-view.md) を参照。
-- `ContainersViewModel`は`ContainersPage`・`LogsWindow`・`ShellWindow`が共有するDIシングルトンの
-  XAML/コマンドファサードであり、一覧、詳細、ログ、シェルの状態とライフタイムはそれぞれ
-  `ContainerListViewModel`、`ContainerDetailsViewModel`、`ContainerLogsViewModel`、
-  `ContainerShellViewModel`が保持する。子コンポーネントはファサードが所有し、個別にはDI登録しない
-  （[ADR-0017](../adr/0017-split-containersviewmodel-and-runtime-client-into-focused-components.md)）。
-- イメージ一覧ViewModelの状態管理の詳細は [`docs/design/images-view.md`](images-view.md) を参照。
-- ボリューム一覧ViewModelの状態管理の詳細は [`docs/design/volumes-view.md`](volumes-view.md) を参照。
-- ネットワーク一覧ViewModelの状態管理の詳細は [`docs/design/networks-view.md`](networks-view.md) を参照。
-- 設定ViewModel（`SettingsViewModel`）とWSL設定の永続化の詳細は
+- コンテナの一覧・詳細・ログ・シェルは個別のDI singleton runtimeが所有する。
+  画面host、Dashboardの導線、popoutは同じruntimeとimmutable sessionを共有し、
+  画面の再生成やrowのrecycleで非同期操作の所有を変えない
+  （[ADR-0023](../adr/0023-adopt-reactor-with-virtualized-winui-tables.md)）。
+- 通常の全Window終了はApplication寿命のownerが管理し、最後のnative Windowを閉じる前に
+  UIを解放して全runtimeの終了を待機する。終了失敗の通知とackもWindow寿命内で行う。
+- イメージ一覧のimmutable shared state・runtime ownerとnative dialogの境界は [`docs/design/images-view.md`](images-view.md) を参照。
+- ボリューム一覧のimmutable shared state・runtime ownerの詳細は [`docs/design/volumes-view.md`](volumes-view.md) を参照。
+- ネットワーク一覧のReactor表示と共有状態の詳細は [`docs/design/networks-view.md`](networks-view.md) を参照。
+- 設定のimmutable shared state・runtime owner・Reactor hostとWSL設定の永続化の詳細は
   [`docs/design/settings-view.md`](settings-view.md) を参照。
 
 ## テスト戦略との対応
 
-- Domain / Application 層: MSTestによる高速な単体テスト（[ADR-0003](../adr/0003-select-mstest-as-unit-test-framework.md)）が主戦場。TDD（[ADR-0019](../adr/0019-adopt-gpt-role-routing-and-workflow-contracts.md)）はこの2層を中心に回す。
+- Domain / Application 層: MSTestによる高速な単体テスト（[ADR-0003](../adr/0003-select-mstest-as-unit-test-framework.md)）が主戦場。変更する振る舞いはTDD（[ADR-0022](../adr/0022-use-built-in-independent-review.md)）で検証する。
 - Infrastructure層: 実際のWSL/コンテナランタイムとの結合部分。フェイク/モックを介した単体テストに加え、必要に応じ結合テストを検討する。
-- Presentation層: ナビゲーション制御ロジック（ViewModel等）はMSTestの単体テストで検証し、
+- Presentation層: ナビゲーション制御、immutable state/reducerとruntime ownerはMSTestの単体テストで検証する。
+  6画面と補助Windowは、既存runner上のnative UIテストで
+  実コントロールの入力・更新・host寿命も検証する。
   実際の画面切り替え・起動/終了の挙動は`winui-ui-testing` skill（既存のwinui pluginが提供）による
   UIオートメーションテストで検証する。

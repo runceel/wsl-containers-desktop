@@ -9,7 +9,7 @@ description: "本リポジトリの新バージョンをMicrosoft Store向けに
 MSIX生成方法そのものは既存の`winui-packaging` skillと
 [`scripts/Build-StoreMsixUpload.ps1`](../../../scripts/Build-StoreMsixUpload.ps1)を再利用し、
 ここではバージョン、テスト、PR、公開確認、Release、成果物の公開範囲を統括する。
-判断を伴う進行・Release notes作成はTerraを推奨する。モデル選択と利用不能時の対応は
+判断を伴う進行・Release notes作成でも、モデル選択と利用不能時の対応は
 [`AGENTS.md`](../../../AGENTS.md)に従い、公開の承認はモデルやagentへ委譲しない。
 
 ## スコープ
@@ -107,7 +107,7 @@ MSIX生成方法そのものは既存の`winui-packaging` skillと
 
 1. 親が直接、`Package.appxmanifest`の`Identity.Version`だけを
    `Version="<old>"`から`Version="<new>"`へ厳密に置換し、BOMと他の文字列を保持する。
-   この1行変更だけのために`quick-fix`へ委譲しない。
+   この1行変更だけのためにagentへ委譲しない。
 2. `git diff --check`を実行する。
 3. `git diff --name-only`と完全なdiffを確認する。
 
@@ -272,5 +272,5 @@ gh release create "vX.Y.Z" `
 |---|---|
 | [`scripts/Build-StoreMsixUpload.ps1`](../../../scripts/Build-StoreMsixUpload.ps1) | Store package生成とimage検証の正本 |
 | [`Package.appxmanifest`](../../../src/WslContainersDesktop.App/Package.appxmanifest) | Store identity/versionの正本 |
-| [`AGENTS.md`](../../../AGENTS.md) | モデルルーティング、既存skill再利用ルール |
+| [`AGENTS.md`](../../../AGENTS.md) | runtime優先・安全境界・既存skill再利用ルール |
 | `winui-packaging` skill | WinUI packagingの一般手順とtool前提 |

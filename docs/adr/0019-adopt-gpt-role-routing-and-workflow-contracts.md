@@ -13,7 +13,7 @@ roles:
 
 ## Status
 
-Accepted
+Superseded by ADR-0020
 
 ## Context
 

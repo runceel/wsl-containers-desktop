@@ -1,0 +1,298 @@
+using WslContainersDesktop.Application.Ports;
+using WslContainersDesktop_App.State;
+using WslContainersDesktop_App_Tests.Fakes;
+using ExecSession = WslContainersDesktop_App_Tests.Fakes.FakeContainerExecSession;
+
+namespace WslContainersDesktop_App_Tests.State;
+
+[TestClass]
+public sealed class ContainerShellRuntimeTests
+{
+    [TestMethod]
+    public async Task Open_LiveSameIdAndHide_ReusesReaderButDifferentIdClosesOldSession()
+    {
+        var first = new ExecSession();
+        var second = new ExecSession();
+        var service = new FakeContainerManagementService();
+        service.OpenExecSessionResults.Enqueue(first);
+        service.OpenExecSessionResults.Enqueue(second);
+        var runtime = new ContainerShellRuntime(service);
+        await runtime.OpenAsync("a");
+        Assert.IsTrue(runtime.Store.GetSnapshot().IsConnected);
+        await runtime.HideAsync();
+        Assert.IsFalse(runtime.Store.GetSnapshot().IsVisible);
+        Assert.AreEqual(0, first.CloseCount);
+        await runtime.OpenAsync("a");
+        Assert.HasCount(1, service.OpenExecSessionCalls);
+        Assert.AreEqual(1, first.ReadCount);
+        await runtime.OpenAsync("b");
+        Assert.AreEqual(1, first.CloseCount);
+        Assert.AreEqual("b", runtime.Store.GetSnapshot().SelectedId);
+        await second.Output.Writer.WriteAsync("new output");
+        await WaitForAsync(runtime, state => state.Output.LastOrDefault()?.Text == "new output");
+        await runtime.ShutdownAsync();
+        Assert.AreEqual(1, second.CloseCount);
+    }
+
+    [TestMethod]
+    public async Task Open_KnownStopped_ShowsExistingStatusWithoutOpeningExec()
+    {
+        var service = new FakeContainerManagementService();
+        var runtime = new ContainerShellRuntime(service);
+        await runtime.OpenAsync("a", ContainerDetailsStateTests.Detail());
+        Assert.IsTrue(runtime.Store.GetSnapshot().IsError);
+        Assert.IsFalse(runtime.Store.GetSnapshot().IsConnected);
+        Assert.AreEqual("This container is stopped. Start it before opening a shell.", runtime.Store.GetSnapshot().StatusMessage);
+        Assert.IsEmpty(service.OpenExecSessionCalls);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task Send_PendingCommand_TrimsOnlyCrLfAndPreservesConcurrentEditsWithSingleFlight()
+    {
+        var session = new ExecSession { SendGate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService { ExecSession = session });
+        await runtime.OpenAsync("a");
+        runtime.Store.Dispatch(new ContainerShellAction.InputChanged("  echo hi  \r\n"));
+        Task sending = runtime.SendAsync();
+        Assert.IsTrue(runtime.Store.GetSnapshot().IsSending);
+        CollectionAssert.AreEqual(new[] { "  echo hi  " }, session.Sent.ToArray());
+        runtime.Store.Dispatch(new ContainerShellAction.InputChanged("next edit"));
+        await runtime.SendAsync();
+        Assert.HasCount(1, session.Sent);
+        session.SendGate.SetResult();
+        await sending;
+        Assert.IsFalse(runtime.Store.GetSnapshot().IsSending);
+        Assert.AreEqual("next edit", runtime.Store.GetSnapshot().CommandText);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task Send_FailureThenSuccess_KeepsFailedInputAndClearsOnlySuccessfulSubmission()
+    {
+        var session = new ExecSession { SendException = new InvalidOperationException("send failed") };
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService { ExecSession = session });
+        await runtime.OpenAsync("a");
+        runtime.Store.Dispatch(new ContainerShellAction.InputChanged("echo hi\r\n"));
+        await runtime.SendAsync();
+        Assert.AreEqual("send failed", runtime.Store.GetSnapshot().StatusMessage);
+        Assert.IsTrue(runtime.Store.GetSnapshot().IsError);
+        Assert.AreEqual("echo hi\r\n", runtime.Store.GetSnapshot().CommandText);
+        session.SendException = null;
+        await runtime.SendAsync();
+        Assert.AreEqual(string.Empty, runtime.Store.GetSnapshot().CommandText);
+        runtime.Store.Dispatch(new ContainerShellAction.InputChanged(" \r\n"));
+        await runtime.SendAsync();
+        Assert.HasCount(2, session.Sent);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task Close_InFlightSend_WaitsForItBeforeCompletingAndHidesPanel()
+    {
+        var session = new ExecSession { SendGate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService { ExecSession = session });
+        await runtime.OpenAsync("a");
+        runtime.Store.Dispatch(new ContainerShellAction.InputChanged("command"));
+        Task sending = runtime.SendAsync();
+        Assert.HasCount(1, session.Sent);
+        Task closing = runtime.CloseAsync();
+        Assert.IsFalse(closing.IsCompleted);
+        session.SendGate.SetResult();
+        await sending;
+        await closing;
+        Assert.AreEqual(1, session.CloseCount);
+        Assert.IsFalse(runtime.Store.GetSnapshot().IsVisible);
+        Assert.IsFalse(runtime.Store.GetSnapshot().IsConnected);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Shutdown_PendingExecOpen_JoinsAndClosesLateSessionOrPreservesOriginalFailure(bool fails)
+    {
+        var gate = new TaskCompletionSource<IContainerExecSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = new FakeContainerManagementService();
+        service.OpenExecSessionAsyncResults.Enqueue(() => gate.Task);
+        var runtime = new ContainerShellRuntime(service);
+        Task opening = runtime.RunFromUiAsync(() => runtime.OpenAsync("a"));
+        Assert.HasCount(1, service.OpenExecSessionCalls);
+        Task shutdown = runtime.ShutdownAsync();
+        Assert.IsTrue(runtime.IsShuttingDown);
+        Assert.IsFalse(shutdown.IsCompleted);
+        ContainerShellState before = runtime.Store.GetSnapshot();
+        var session = new ExecSession();
+        var failure = new InvalidOperationException("late open failed");
+        if (fails) gate.SetException(failure);
+        else gate.SetResult(session);
+        await opening;
+        if (fails)
+        {
+            Exception actual = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => shutdown);
+            Assert.AreSame(failure, actual);
+        }
+        else
+        {
+            await shutdown;
+            Assert.AreEqual(1, session.CloseCount);
+            Assert.AreEqual(0, session.ReadCount);
+        }
+        Assert.AreSame(before, runtime.Store.GetSnapshot());
+    }
+
+    [TestMethod]
+    public async Task Shutdown_LateReaderFailure_ClosesSessionAndPreservesOriginalFailure()
+    {
+        var gate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new ExecSession { OutputOverride = LateOutput(gate.Task) };
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService { ExecSession = session });
+        await runtime.OpenAsync("a");
+        Assert.AreEqual(1, session.ReadCount);
+        Task shutdown = runtime.ShutdownAsync();
+        Assert.IsTrue(runtime.IsShuttingDown);
+        Assert.IsFalse(shutdown.IsCompleted);
+        ContainerShellState before = runtime.Store.GetSnapshot();
+        var failure = new InvalidOperationException("late output failed");
+        gate.SetException(failure);
+        Exception actual = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => shutdown);
+        Assert.AreSame(failure, actual);
+        Assert.AreEqual(1, session.CloseCount);
+        Assert.AreSame(before, runtime.Store.GetSnapshot());
+    }
+
+    [TestMethod]
+    public async Task Output_Burst_EvictsOldestAndMarksNaturalDisconnect()
+    {
+        var session = new ExecSession();
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService { ExecSession = session }, capacity: 2);
+        await runtime.OpenAsync("a");
+        Assert.IsTrue(runtime.Store.GetSnapshot().IsConnected);
+        for (int i = 0; i < 10; i++) await session.Output.Writer.WriteAsync($"chunk-{i}");
+        session.Output.Writer.Complete();
+        await WaitForAsync(runtime, state => !state.IsConnected);
+        CollectionAssert.AreEqual(new[] { "chunk-8", "chunk-9" }, runtime.Store.GetSnapshot().Output.Select(item => item.Text).ToArray());
+        Assert.AreEqual("Shell disconnected.", runtime.Store.GetSnapshot().StatusMessage);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task Close_OlderUiCompletionAfterReuse_DoesNotDisconnectReusedReader()
+    {
+        var session = new ExecSession();
+        var dispatcher = new DelayedCompletionDispatcher();
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService { ExecSession = session }, dispatcher);
+        await runtime.OpenAsync("a");
+        Assert.AreEqual(1, session.ReadCount);
+        dispatcher.DelayNext = true;
+        Task closing = runtime.CloseAsync();
+        await runtime.OpenAsync("a");
+        dispatcher.Completion.SetResult();
+        await closing;
+        Assert.AreEqual(0, session.CloseCount);
+        await session.Output.Writer.WriteAsync("still live");
+        await WaitForAsync(runtime, state => state.Output.LastOrDefault()?.Text == "still live");
+        Assert.IsTrue(runtime.Store.GetSnapshot().IsConnected);
+        Assert.IsTrue(runtime.Store.GetSnapshot().IsVisible);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Shutdown_LateSendFailure_JoinsAndPreservesOrdinaryOrForeignCancellationError(bool foreignCancellation)
+    {
+        var session = new ExecSession { SendGate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService { ExecSession = session });
+        await runtime.OpenAsync("a");
+        runtime.Store.Dispatch(new ContainerShellAction.InputChanged("command"));
+        Task sending = runtime.RunFromUiAsync(runtime.SendAsync);
+        Assert.HasCount(1, session.Sent);
+        Task shutdown = runtime.ShutdownAsync();
+        Assert.IsFalse(shutdown.IsCompleted);
+        ContainerShellState before = runtime.Store.GetSnapshot();
+        Exception failure = foreignCancellation ? new OperationCanceledException(new CancellationToken(true))
+            : new InvalidOperationException("late send failed");
+        session.SendGate.SetException(failure);
+        await sending;
+        Exception? actual = null;
+        try { await shutdown; } catch (Exception error) { actual = error; }
+        Assert.AreSame(failure, actual);
+        Assert.AreEqual(1, session.CloseCount);
+        Assert.AreSame(before, runtime.Store.GetSnapshot());
+    }
+
+    [TestMethod]
+    public async Task Shutdown_ReaderAndCloseBothFail_ReportsEachOriginalFailureOnce()
+    {
+        var gate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closeFailure = new InvalidOperationException("close failed");
+        var readerFailure = new InvalidOperationException("reader failed");
+        var session = new ExecSession { OutputOverride = LateOutput(gate.Task), CloseException = closeFailure };
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService { ExecSession = session });
+        await runtime.OpenAsync("a");
+        Assert.AreEqual(1, session.ReadCount);
+        Task shutdown = runtime.ShutdownAsync();
+        gate.SetException(readerFailure);
+        AggregateException actual = await Assert.ThrowsExactlyAsync<AggregateException>(() => shutdown);
+        var failures = actual.Flatten().InnerExceptions;
+        Assert.HasCount(2, failures);
+        Assert.Contains(closeFailure, failures);
+        Assert.Contains(readerFailure, failures);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Open_SameIdUiCompletionWaitsForSendResult_PreservesSuccessfulClearOrNewFailure(bool fails)
+    {
+        var session = new ExecSession { SendGate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var dispatcher = new DelayedCompletionDispatcher();
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService { ExecSession = session }, dispatcher);
+        await runtime.OpenAsync("a");
+        runtime.Store.Dispatch(new ContainerShellAction.InputChanged("echo once"));
+        Task sending = runtime.SendAsync();
+        Assert.HasCount(1, session.Sent);
+        dispatcher.DelayNext = true;
+        Task reopening = runtime.OpenAsync("a");
+        if (fails) session.SendGate.SetException(new InvalidOperationException("send failed during open"));
+        else session.SendGate.SetResult();
+        await sending;
+        dispatcher.Completion.SetResult();
+        await reopening;
+        Assert.AreEqual(fails ? "echo once" : string.Empty, runtime.Store.GetSnapshot().CommandText);
+        Assert.AreEqual(fails, runtime.Store.GetSnapshot().IsError);
+        if (fails) Assert.AreEqual("send failed during open", runtime.Store.GetSnapshot().StatusMessage);
+        Assert.IsFalse(runtime.Store.GetSnapshot().IsSending);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task Close_PortCloseFails_ReportsDisconnectedErrorInsteadOfKeepingConnectedUi()
+    {
+        var session = new ExecSession { CloseException = new InvalidOperationException("close failed") };
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService { ExecSession = session });
+        await runtime.OpenAsync("a");
+        Assert.IsTrue(runtime.Store.GetSnapshot().IsConnected);
+        Exception? escaped = null;
+        try { await runtime.CloseAsync(); } catch (Exception error) { escaped = error; }
+        Assert.IsFalse(runtime.Store.GetSnapshot().IsConnected);
+        Assert.IsTrue(runtime.Store.GetSnapshot().IsError);
+        Assert.AreEqual("close failed", runtime.Store.GetSnapshot().StatusMessage);
+        Assert.IsFalse(runtime.Store.GetSnapshot().IsVisible);
+        Assert.IsNull(escaped);
+        await runtime.ShutdownAsync();
+    }
+
+    private static async IAsyncEnumerable<string> LateOutput(Task<string> value) { yield return await value; }
+
+    private static async Task WaitForAsync(ContainerShellRuntime runtime, Func<ContainerShellState, bool> predicate)
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Check() { if (predicate(runtime.Store.GetSnapshot())) completion.TrySetResult(); }
+        Action unsubscribe = runtime.Store.Subscribe(Check);
+        try { Check(); await completion.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+        finally { unsubscribe(); }
+    }
+
+}

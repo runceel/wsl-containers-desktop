@@ -40,7 +40,7 @@ WinUI / .NET デスクトップアプリケーションです。新しい **WSL 
 | Domain | エンティティ、値オブジェクト、ドメインルール |
 | Application | ユースケース、外部依存の抽象(interface) |
 | Infrastructure | `wslc` CLI連携、具体的なシステムI/O |
-| Presentation | WinUI View、ViewModel、ナビゲーション、ローカライズ、DI構成 |
+| Presentation | 全画面のReactor Component/Hooks、immutable共有状態とruntime owner、WinUI host/interop、ナビゲーション、ローカライズ、DI構成 |
 
 現在の構成スナップショットは
 [`docs/design/architecture-overview.md`](docs/design/architecture-overview.md)、
@@ -59,9 +59,9 @@ WinUI / .NET デスクトップアプリケーションです。新しい **WSL 
 ## AIコーディングエージェントでの開発
 
 本リポジトリは GitHub Copilot CLI 等のAIコーディングエージェントを用いた開発を前提としています。
-エージェント向けの運用ルール（開発フロー、TDD、ADR運用、モデルルーティング等）は
-[`AGENTS.md`](AGENTS.md) にまとめています。人間のコントリビューターが同じ開発フローに従う場合も、
-そちらを参照してください。
+軽量なTDD・ADR・設計原則とruntime優先のモデル運用は[`AGENTS.md`](AGENTS.md)にまとめています。
+リポジトリ専用agentは定義せず、重要な変更は必要に応じて組み込みagentを使い、
+実装とは別contextで読み取り専用レビューを行います。専用skillはStoreリリース手順だけです。
 
 ## ビルドとテスト
 

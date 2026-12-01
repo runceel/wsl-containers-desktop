@@ -1,85 +1,61 @@
 # Presentation層: ナビゲーション基盤とローカライズ
 
-> このドキュメントは現時点のスナップショットです。経緯・検討過程は書きません。
-> 採用理由は [ADR-0007](../adr/0007-disable-windows-app-sdk-deployment-manager-auto-initialize.md) を参照してください。
-
 ## 概要
 
-`WslContainersDesktop.App`（Presentation層）は、`NavigationView` + `Frame` による
-トップレベルのページ切り替えを、型安全なキー（`NavigationPageKey`）を単一の情報源として実装している。
-UI文字列はすべて `.resw` リソースに外出しされ、コードやXAMLに直接ハードコードしない。
+PresentationはMicrosoft.UI.ReactorのComponent/HooksでShellと6画面を構築する。
+共有状態と非同期操作の所有は、mounted UIから独立している。
+採用理由は[ADR-0023](../adr/0023-adopt-reactor-with-virtualized-winui-tables.md)を参照。
 
-## ナビゲーション
+## ナビゲーションと所有
 
-### 構成要素
+- トップレベルの選択は型付きキーを持つimmutable sessionを唯一の情報源とする。
+  Dashboardが先頭かつ既定の起動画面である
+  （[ADR-0014](../adr/0014-dashboard-as-default-landing-and-first-nav-item.md)）。
+  同じrouteの再選択は通知も画面の再生成もしない。Back stackは持たない。
+- Reactor Shellがnative NavigationViewを制御し、選択とadaptive/light-dismissを含むpane状態を
+  sessionへ同期する。native TitleBarのpane toggleも同じsessionを使う。
+  wrapper APIの文字列tagは固定した型付き対応表のinterop境界だけに限定し、
+  画面や業務処理へ文字列routingを広げない。Enum.Parseは使わない。
+- Composition Rootが型付きrouteからComponentへのlazy factoryを構成する。
+  Frame、Page派生型とPage型registryには依存しない。
+  route identityの変更で前のUIを解放し、pane変更では同じ画面を維持する。
+- 画面のnative ContentControl hostは、Reactor本文とダイアログのXamlRoot、Loadedを所有する。
+  routeのHook cleanupはこのhostの購読とUI資源だけを解放する。
+  確認中のroute破棄ではダイアログを閉じ、確認後の業務実行を許可しない。
+  一時Unloadedはterminal破棄ではない。
+- MainWindowはMica、48px TitleBar、iconとReactor rootを保持するWinUI hostである。
+  Window終了時はrootの購読を解放する。画面hostやpopoutの破棄を、
+  shared runtime/reader/execの終了と同一視しない。
+- Logs/Shellのpopoutにも同じsessionを渡す。popout managerはroute寿命と独立したsingletonである。
+  非同期終了はruntime ownerが追跡し、Hookの同期cleanupでは待機しない。
+- Application寿命のownerが通常のnative Closeとpopout内Closeを一元管理する。
+  最後でないWindowの終了では共有runtimeを停止しない。最後のWindowは新規Windowを拒否し、
+  UIと確認dialogを解放してから全runtimeのcancel/joinを待ち、最後にnative Windowを閉じる。
+  終了失敗は通知のackまでWindowを保持する。XAML通知が失敗した場合は独立したnative通知を使い、
+  元の失敗と通知失敗を保持する。native通知も失敗した場合は記録し、終了の再試行を可能にする。
 
-| 型 | 場所 | 役割 |
-|---|---|---|
-| `NavigationPageKey` | `Navigation/NavigationPageKey.cs` | ページを表す `enum`（`Dashboard`, `Containers`, `Images`, `Volumes`, `Networks`, `Settings`）。`Dashboard` が先頭要素かつアプリ起動時の既定表示ページ（[ADR-0014](../adr/0014-dashboard-as-default-landing-and-first-nav-item.md)）。string/Tagベースの遷移は使わない。 |
-| `NavigationPageKeyExtensions.EnsureDefined` | `Navigation/NavigationPageKeyExtensions.cs` | `NavigationPageKey` が定義済みの値であることを検証する拡張メソッド。未定義値なら `ArgumentOutOfRangeException` を送出する。`NavigationPageRegistry`・`NavigationViewModel` の双方から共通利用する。 |
-| `NavigationPageRegistry` | `Navigation/NavigationPageRegistry.cs` | `NavigationPageKey → Page派生型` のマッピングを一元管理する、XAML非依存の素のC#クラス。 |
-| `NavigationViewModel` | `ViewModels/NavigationViewModel.cs` | 現在表示中のページキー（`CurrentPageKey`、setterはprivate）を保持するObservableObject。`NavigateToCommand`でのみ変更できる。DIシングルトンとして登録し、`MainWindow` とページ側ViewModel（`DashboardViewModel` 等）が同一インスタンスを共有する（[ADR-0015](../adr/0015-promote-navigation-viewmodel-to-di-singleton.md)）。既定の初期ページは `Dashboard`。 |
-| `MainWindow` | `MainWindow.xaml` / `.xaml.cs` | `NavigationView`・`Frame`と上記の型を結びつけるShell。 |
+## DIと副作用境界
 
-### 状態同期の設計
+Composition RootはAppに置く。Infrastructureの具象型はここでApplicationの抽象へ登録し、
+画面・状態処理から直接生成しない
+（[ADR-0010](../adr/0010-adopt-di-container-for-presentation.md)）。
+navigation sessionと画面runtimeはDI singletonとし、typed factoryからnative hostへ明示注入する。
+hostからサービスロケーターで依存を解決しない。
 
-`NavigationViewModel.CurrentPageKey` を唯一の情報源（single source of truth）とする。
+共有する入力・選択・busy/error/statusはimmutable snapshot/pure reducerに置く。
+I/O、refresh競合、CTS・reader・request世代と終了taskはruntime ownerが管理する。
+コンテナは一覧・詳細・ログ・シェルのownerを分離し、Dashboardのdeep actionと
+画面・popoutに同じownerを渡す。Settingsのpackage情報は画面mount時に取得する。
 
-- `MainWindow`のコードビハインドは、XAMLの`x:Name`参照から
-  `Dictionary<NavigationViewItem, NavigationPageKey>`を構築する（コンパイル時に検証される。
-  `Tag`文字列 + `Enum.Parse`は使わない）。
-- `NavigationView.SelectionChanged`は、選択された項目をDictionaryで引いて
-  `ViewModel.NavigateToCommand.Execute(pageKey)`を呼ぶだけに限定する。
-- `NavigationViewModel.PropertyChanged`（`CurrentPageKey`変更時）を購読する
-  `SyncNavigationViewWithCurrentPage()`という**1つの共通メソッド**が、
-  `NavigationView.SelectedItem`の同期と`NavigationPageRegistry`経由の`Frame.Navigate`の
-  両方を行う。`MainWindow`のコンストラクタからも同じメソッドを1回呼び、初期表示を成立させる。
-- トップレベルのページ切り替えはタブ切り替えに相当し、Backナビゲーションの概念を持たない。
-  `TitleBar`のBackボタンは無効化しており（`IsBackButtonVisible="False"`）、
-  `SyncNavigationViewWithCurrentPage()`は遷移のたびに`NavFrame.BackStack`を明示的にクリアする。
+## ローカライズとnative metadata
 
-### DIコンテナ
-
-Composition Rootは`App.xaml.cs`に置く。`Microsoft.Extensions.DependencyInjection`で
-`IContainerQueryClient`→`WslcCliContainerQueryClient`、
-`IContainerLifecycleClient`→`WslcCliContainerLifecycleClient`、
-`IContainerLogClient`→`WslcCliContainerLogClient`、
-`IContainerExecClient`→`WslcCliContainerExecClient`、
-`IContainerStatsClient`→`WslcCliContainerStatsClient`、
-`IImageRuntimeClient`→`WslcCliImageRuntimeClient`、
-`IVolumeRuntimeClient`→`WslcCliVolumeRuntimeClient`、
-`INetworkRuntimeClient`→`WslcCliNetworkRuntimeClient`、
-`IContainerManagementService`→`ContainerManagementService`、
-`IImageManagementService`→`ImageManagementService`、
-`IVolumeManagementService`→`VolumeManagementService`、
-`INetworkManagementService`→`NetworkManagementService`、`IDashboardService`→`DashboardService`、
-`IWslcCliRunner`→`WslcCliRunner`、
-`IUiDispatcher`→`DispatcherQueueUiDispatcher`を登録する。
-
-トップレベルページは`Frame.Navigate(Type)`から生成されるためパラメーターレスコンストラクタを持つ。
-ページは`((App)Application.Current).Services`から対応するViewModelを解決し、ViewModel自体は
-Application層のInboundポートと必要なUI抽象だけに依存する。
-`NavigationViewModel` および各トップレベルページのViewModel（`DashboardViewModel`・`ContainersViewModel`・
-`ImagesViewModel`・`VolumesViewModel`・`NetworksViewModel`・`SettingsViewModel`）はいずれも
-シングルトンとして登録する。これにより `MainWindow`・ダッシュボード・各一覧画面が同一インスタンスを共有し、
-画面状態とナビゲーション状態が分裂しない（`DashboardViewModel` が `NavigationViewModel` と
-`ContainersViewModel` を共有して遷移導線を実現する点は
-[ADR-0015](../adr/0015-promote-navigation-viewmodel-to-di-singleton.md) を参照）。
-`ContainersViewModel`が所有する一覧・詳細・ログ・シェルの4コンポーネントは個別にはDI登録せず、
-共有ファサードのコンストラクタで生成する
-（[ADR-0017](../adr/0017-split-containersviewmodel-and-runtime-client-into-focused-components.md)）。
-詳細は [ADR-0010](../adr/0010-adopt-di-container-for-presentation.md) を参照。
-
-## ローカライズ
-
-- 既定（ニュートラル）言語は英語。文字列は `Strings/en-US/Resources.resw` に集約する。
-- XAML側は `x:Uid` で文字列を参照する（`NavigationViewItem`の表示名、ページタイトル・説明文、
-  `TitleBar`のタイトル等）。ViewModelは表示文字列を一切保持しない。
-- パッケージマニフェスト（`Package.appxmanifest`）の`DisplayName`/`Description`も
-  `ms-resource:AppDisplayName` / `ms-resource:AppDescription` でローカライズする
-  （`Resources.resw`の`AppDisplayName`/`AppDescription`キーを参照）。
-- 例外: `Window.Title`は`DependencyProperty`ではないため`x:Uid`によるローカライズ対象にできない。
-  `MainWindow`のコンストラクタで`new ResourceLoader().GetString("MainWindow.Title")`を用いて
-  明示的に設定する。
-- 将来、他言語（例: `ja-JP`）を追加する場合は `Strings/<culture>/Resources.resw` を
-  追加するだけでよい構成になっている。
+- 既定言語は英語。表示文字列は既存の`Strings/en-US/Resources.resw`から取得する。
+  Reactorのlabel、title、tooltip、placeholderとAutomationNameも同じproperty付きキーを維持する。
+  残存Window/theme XAMLでは必要に応じてx:Uidを使う。
+- Window.TitleはDependencyPropertyではないためコードから明示設定し、
+  native TitleBarのtitleとも同期する。
+- C#で生成する独自WinUI controlも、nativeの型・style階層のXAML metadataを必要とする。
+  列splitterは実際に利用するtheme内のnative templateを通して生成し、
+  画面XAMLの有無に依存させない。
+- MSIXのDisplayName/Descriptionは既存のms-resource参照を保持する。
+  言語追加は同じキーのculture別reswで行う。
