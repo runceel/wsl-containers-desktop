@@ -58,10 +58,27 @@ ID単位の排他を再検証する。一括実行中は追加batchと行のラ�
 pause、clear、選択変更、closeで古い出力が再表示されない。
 末尾追従はnative WinUIのinverted-list契約を使用する。
 
+ログの検索文字はinline/popoutで共有し、大文字小文字を区別しないリテラル部分一致で
+保持中の出力の表示だけを絞り込む。検索はsnapshot取得、live reader、pause buffer、
+5000行の保持上限とstable identityに影響しない。検索解除で保持中の全行を再表示する。
+表示ログのコピーは操作時の絞り込み済み全行を順序どおり改行結合したsnapshotが対象で、
+空表示では無効化し、成功とclipboard失敗をreaderのstatusとは別に共有表示する。
+clipboardのWinUI/WinRT処理はComponent側のhost境界に置き、runtimeへ渡すdelegateをfakeに
+差し替えて、テストでホストのclipboardを変更しない。
+
 シェルは同一対象のlive execを再利用し、対象変更では旧readerと接続の終了を待つ。
 共有の詳細で対象が停止中と分かっている場合はexecを開始・再利用しない。
 入力はWindowではなくsessionに属し、送信中の新しい編集を古い送信完了で消さない。
 古い接続・reader・送信の結果を新しい選択へ混入させず、失敗と通常の切断を区別する。
+
+通常のEnterはキー解放時に既存の送信境界へ渡す。native compositionの開始・終了で
+送信を無効化し、変換確定に使ったEnterを送信へ転用しない。時間差の推測に依存せず、
+上下キー・caret・IMEの標準操作を維持する。native editorのイベント購読はhostが解放する。
+配送に成功したコマンドだけを、コンテナーID別に各50件・最大20対象のLRUとして
+プロセス内メモリへ保持し、inline/popoutで共有する。永続化・ログ・テレメトリへ出力しない。
+履歴は秘密情報を含み得ると案内し、明示的なrecall・recall前のdraft復元・対象履歴のclearを提供する。
+hide/closeでは履歴を保持し、terminal shutdownで全履歴を消去する。
+clear前に始まった送信が遅れて成功しても、消去済み履歴を再生成しない。
 
 ## hostと終了の境界
 

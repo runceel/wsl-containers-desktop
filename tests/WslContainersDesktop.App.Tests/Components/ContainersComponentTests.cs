@@ -27,6 +27,66 @@ public sealed class ContainersComponentTests
     public TestContext TestContext { get; set; } = null!;
 
     [UITestMethod]
+    public Task Integration_ListBatchWithLogsAndShell_PreservesSharedEditorsKeyedSourceAndIndependentWork() => RunOnUIThreadAsync(async () =>
+    {
+        var exec = new FakeContainerExecSession { SendGate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var service = new FakeContainerManagementService
+        {
+            DefaultContainers = [Row(ContainerState.Running)],
+            StopAsyncGate = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            StopResult = Row(ContainerState.Stopped),
+            ExecSession = exec,
+        };
+        await using var sessions = new Sessions(service);
+        await sessions.List.RefreshAsync();
+        await sessions.Shell.OpenAsync("a");
+        sessions.Logs.Store.Dispatch(new ContainerLogsAction.Opening("a"));
+        sessions.Logs.Store.Dispatch(new ContainerLogsAction.Appended(["ERROR one", "ok"]));
+        using var fixture = sessions.Mount(confirmStop: _ => Task.FromResult(true));
+        await UntilAsync(() => Find<TextBox>(fixture.Host, "TxtLogSearch") is not null &&
+            Find<TextBox>(fixture.Host, "TxtShellCommand") is not null);
+        TextBox listSearch = Find<TextBox>(fixture.Host, "TxtContainerSearch")!;
+        TextBox logSearch = Find<TextBox>(fixture.Host, "TxtLogSearch")!;
+        TextBox command = Find<TextBox>(fixture.Host, "TxtShellCommand")!;
+        ListView table = Find<ListView>(fixture.Host, "LstContainers")!;
+        object source = table.ItemsSource;
+        listSearch.Text = "alpha";
+        logSearch.Text = "ERROR";
+        command.Text = "echo integrated";
+        sessions.List.Store.Dispatch(new ContainerListAction.SelectionChanged("a", true));
+        await UntilAsync(() => Find<Button>(fixture.Host, "BtnBulkStop") is { IsEnabled: true });
+        Invoke(Find<Button>(fixture.Host, "BtnBulkStop")!);
+        await UntilAsync(() => service.StopCalls.Count == 1 && sessions.List.Store.GetSnapshot().IsBulkRunning);
+        Invoke(Find<Button>(fixture.Host, "BtnSendShellCommand")!);
+        await UntilAsync(() => exec.Sent.Count == 1);
+        command.Text = "next draft";
+        sessions.Logs.Store.Dispatch(new ContainerLogsAction.Appended(["error two", "other"]));
+        string? copied = null;
+        await sessions.Logs.CopyVisibleAsync(text => copied = text);
+        Assert.AreEqual($"ERROR one{Environment.NewLine}error two", copied);
+        service.DefaultContainers = [service.StopResult];
+        service.StopAsyncGate.SetResult(service.StopResult);
+        exec.SendGate.SetResult();
+        await UntilAsync(() => !sessions.List.Store.GetSnapshot().IsBulkRunning &&
+            !sessions.Shell.Store.GetSnapshot().IsSending && Find<Button>(fixture.Host, "BtnStart_a") is { IsEnabled: true });
+        Assert.AreSame(source, table.ItemsSource);
+        Assert.AreEqual(ListViewSelectionMode.None, table.SelectionMode);
+        Assert.AreSame(listSearch, Find<TextBox>(fixture.Host, "TxtContainerSearch"));
+        Assert.AreSame(logSearch, Find<TextBox>(fixture.Host, "TxtLogSearch"));
+        Assert.AreSame(command, Find<TextBox>(fixture.Host, "TxtShellCommand"));
+        Assert.AreEqual("alpha", listSearch.Text);
+        Assert.AreEqual("ERROR", logSearch.Text);
+        Assert.AreEqual("next draft", command.Text);
+        CollectionAssert.AreEqual(new[] { "echo integrated" }, sessions.Shell.Store.GetSnapshot().CommandHistory.ToArray());
+        Assert.HasCount(1, exec.Sent);
+        fixture.Dispose();
+        logSearch.Text = "detached";
+        command.Text = "detached";
+        Assert.AreEqual("ERROR", sessions.Logs.Store.GetSnapshot().SearchText);
+        Assert.AreEqual("next draft", sessions.Shell.Store.GetSnapshot().CommandText);
+    });
+
+    [UITestMethod]
     public Task Bulk_NarrowNativeLayout_KeepsCheckboxAndFixedActionsSeparated() => RunOnUIThreadAsync(async () =>
     {
         var service = new FakeContainerManagementService
@@ -122,6 +182,8 @@ public sealed class ContainersComponentTests
         ContentDialog dialog = BulkDialog(fixture.Page)!;
         Assert.AreEqual(ContentDialogButton.Close, dialog.DefaultButton);
         Assert.AreEqual("localized:ContainersBulkStopTitle", dialog.Title);
+        await UntilAsync(() => Descendants((DependencyObject)dialog.Content).OfType<TextBlock>()
+            .Any(text => text.Text.Contains("alpha (a)")));
         Assert.IsTrue(Descendants((DependencyObject)dialog.Content).OfType<TextBlock>().Any(text => text.Text.Contains("alpha (a)")));
         sessions.List.Store.Dispatch(new ContainerListAction.SearchChanged("missing"));
         await PressDialogButtonAsync(dialog, "PrimaryButton");
