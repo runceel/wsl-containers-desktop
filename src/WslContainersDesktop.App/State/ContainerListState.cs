@@ -21,6 +21,19 @@ public static class ContainerIdentity
 /// <summary>Immutable container rows and ID-owned in-flight operations.</summary>
 public sealed record ContainerListState
 {
+    /// <summary>Gets explicit visible-row selection, independent of ListView selection.</summary>
+    public ImmutableHashSet<string> SelectedIds { get; init; } = ImmutableHashSet<string>.Empty.WithComparer(StringComparer.Ordinal);
+    /// <summary>Gets the generation used to reject outdated confirmations.</summary>
+    public long SelectionRevision { get; init; }
+    /// <summary>Gets whether a batch owns lifecycle dispatch.</summary>
+    public bool IsBulkRunning { get; init; }
+    /// <summary>Gets retained outcomes, including partial failures.</summary>
+    public ImmutableArray<ContainerBulkResult> BulkResults { get; init; } = [];
+    /// <summary>Captures eligible explicitly selected visible targets for confirmation.</summary>
+    public ContainerBulkRequest PrepareBulk(ContainerRowOperation operation) => new(operation,
+        VisibleContainers.Where(row => SelectedIds.Contains(row.Id) && !PendingOperations.ContainsKey(row.Id)
+            && (operation == ContainerRowOperation.Starting && row.CanStart
+                || operation == ContainerRowOperation.Stopping && row.CanStop)).ToImmutableArray(), SelectionRevision);
     /// <summary>Gets the shared name/image search input.</summary>
     public string SearchText { get; init; } = "";
     /// <summary>Gets the current lifecycle filter.</summary>
@@ -68,6 +81,16 @@ public sealed record ContainerListState
 /// <summary>Pure transitions for container listing and lifecycle operations.</summary>
 public abstract record ContainerListAction
 {
+    /// <summary>Changes explicit row selection.</summary>
+    public sealed record SelectionChanged(string Id, bool IsSelected) : ContainerListAction;
+    /// <summary>Clears explicit selection.</summary>
+    public sealed record SelectionCleared : ContainerListAction;
+    /// <summary>Begins a batch and clears previous outcomes.</summary>
+    public sealed record BulkStarted : ContainerListAction;
+    /// <summary>Publishes one batch outcome.</summary>
+    public sealed record BulkResultAdded(ContainerBulkResult Result) : ContainerListAction;
+    /// <summary>Releases batch ownership.</summary>
+    public sealed record BulkFinished : ContainerListAction;
     /// <summary>Changes the name/image search input.</summary>
     public sealed record SearchChanged(string Text) : ContainerListAction;
     /// <summary>Changes the lifecycle filter.</summary>
@@ -98,10 +121,30 @@ public abstract record ContainerListAction
 public static class ContainerListReducer
 {
     /// <summary>Applies a container transition.</summary>
-    public static ContainerListState Reduce(ContainerListState state, ContainerListAction action) => action switch
+    public static ContainerListState Reduce(ContainerListState state, ContainerListAction action)
     {
-        ContainerListAction.SearchChanged search => state with { SearchText = search.Text },
-        ContainerListAction.FilterChanged filter => state with { StateFilter = filter.Filter },
+        ContainerListState next = Apply(state, action);
+        ImmutableHashSet<string> selected = next.SelectedIds.Intersect(next.VisibleContainers.Select(row => row.Id));
+        if (!selected.SetEquals(next.SelectedIds)) next = next with { SelectedIds = selected };
+        bool invalidated = !state.SelectedIds.SetEquals(next.SelectedIds)
+            || next.SearchText != state.SearchText || next.StateFilter != state.StateFilter;
+        return invalidated ? next with { SelectionRevision = state.SelectionRevision + 1 } : next;
+    }
+
+    private static ContainerListState Apply(ContainerListState state, ContainerListAction action) => action switch
+    {
+        ContainerListAction.SelectionChanged selection when !state.IsBulkRunning => state with
+        {
+            SelectedIds = selection.IsSelected ? state.SelectedIds.Add(selection.Id) : state.SelectedIds.Remove(selection.Id),
+        },
+        ContainerListAction.SelectionCleared when !state.IsBulkRunning => state with { SelectedIds = state.SelectedIds.Clear() },
+        ContainerListAction.BulkStarted => state with { IsBulkRunning = true, BulkResults = [] },
+        ContainerListAction.BulkResultAdded result => state with { BulkResults = state.BulkResults.Add(result.Result) },
+        ContainerListAction.BulkFinished => state with { IsBulkRunning = false },
+        ContainerListAction.SearchChanged search => search.Text == state.SearchText ? state
+            : state with { SearchText = search.Text, SelectedIds = state.SelectedIds.Clear() },
+        ContainerListAction.FilterChanged filter => filter.Filter == state.StateFilter ? state
+            : state with { StateFilter = filter.Filter, SelectedIds = state.SelectedIds.Clear() },
         ContainerListAction.SortChanged sort => state with { SortOrder = sort.Order },
         ContainerListAction.LoadStarted => state with { IsLoading = true },
         ContainerListAction.Loaded loaded => state with

@@ -15,7 +15,7 @@ namespace WslContainersDesktop_App.Components;
 public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerDetailsRuntime details,
     ContainerLogsRuntime logs, ContainerShellRuntime shell, TableColumnLayout layout,
     Func<string, string> resource, Func<Container, Task<bool>> confirmDelete,
-    Action openLogsWindow, Action openShellWindow) : Component
+    Action openLogsWindow, Action openShellWindow, Func<ContainerBulkRequest, Task<bool>>? confirmBulkStop = null) : Component
 {
     private readonly ControlledTextInput _search = new(
         () => runtime.Store.GetSnapshot().SearchText,
@@ -40,13 +40,20 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
                     .Select(name => TextBlock(resource($"TxtColumnHeader{name}.Text")).SemiBold()).ToArray(),
                 row =>
                 [
-                    Cell(row.Name),
+                    Grid(columns: [GridSize.Auto, GridSize.Star()], rows: [GridSize.Auto],
+                        new CheckBoxElement(state.SelectedIds.Contains(row.Id),
+                            selected => runtime.Store.Dispatch(new ContainerListAction.SelectionChanged(row.Id, selected)))
+                            .AutomationId($"ChkContainer_{row.Id}")
+                            .AutomationName(string.Format(resource("ContainersSelectRow"), row.Name, row.Id))
+                            .IsEnabled(!state.IsBulkRunning && !state.PendingOperations.ContainsKey(row.Id))
+                            .Width(40).Set(control => control.MinWidth = 40).Grid(row: 0, column: 0),
+                        Cell(row.Name).Grid(row: 0, column: 1)).Set(grid => grid.ColumnSpacing = 8),
                     Cell(row.Image),
                     Cell(DisplayState(row)),
                     Cell(row.CreatedAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm")),
                 ],
                 row => Component<ContainerActionsComponent, ContainerActionsProps>(
-                    new(row, state.PendingOperations.GetValueOrDefault(row.Id), runtime, details, logs, shell, resource, confirmDelete)),
+                    new(row, state.PendingOperations.GetValueOrDefault(row.Id), runtime, details, logs, shell, resource, confirmDelete, state.IsBulkRunning)),
                 "LstContainers", splitters,
                 splitters.Select(id => resource($"{id}.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name")).ToArray()));
         Element panel = Component<ContainerPanelsComponent, ContainerPanelsProps>(
@@ -65,13 +72,14 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
                     new TextBoxElement(PlaceholderText: resource("ContainersSearchPlaceholder"))
                         { Header = resource("ContainersSearchLabel") }
                         .AutomationId("TxtContainerSearch").AutomationName(resource("ContainersSearchLabel"))
-                        .Set(_search.Apply).Grid(row: 0, column: 0),
+                        .IsEnabled(!state.IsBulkRunning).Set(_search.Apply).Grid(row: 0, column: 0),
                     VStack(4, TextBlock(resource("ContainersFilterLabel")),
                         new ComboBoxElement(Enum.GetNames<ContainerStateFilter>().Select(value => resource($"ContainersFilter{value}")).ToArray(),
                             (int)state.StateFilter, index =>
                             {
                                 if (index >= 0) runtime.Store.Dispatch(new ContainerListAction.FilterChanged((ContainerStateFilter)index));
-                            }).AutomationId("CmbContainerStateFilter").AutomationName(resource("ContainersFilterLabel")))
+                            }).AutomationId("CmbContainerStateFilter").AutomationName(resource("ContainersFilterLabel"))
+                            .IsEnabled(!state.IsBulkRunning))
                         .Grid(row: 0, column: 1),
                     VStack(4, TextBlock(resource("ContainersSortLabel")),
                         new ComboBoxElement(Enum.GetNames<ContainerSortOrder>().Select(value => resource($"ContainersSort{value}")).ToArray(),
@@ -81,8 +89,10 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
                             }).AutomationId("CmbContainerSort").AutomationName(resource("ContainersSortLabel")))
                         .Grid(row: 0, column: 2))
                     .Set(grid => grid.ColumnSpacing = 8).Grid(row: 1, column: 0),
-                (InfoBar(message: state.ErrorMessage) with { IsOpen = !string.IsNullOrEmpty(state.ErrorMessage) })
-                    .Error().IsClosable(false).AutomationId("InfoBarError").Grid(row: 2, column: 0),
+                VStack(4,
+                    Component<ContainerBulkActionsComponent, ContainerBulkActionsProps>(new(runtime, resource, confirmBulkStop)),
+                    (InfoBar(message: state.ErrorMessage) with { IsOpen = !string.IsNullOrEmpty(state.ErrorMessage) })
+                        .Error().IsClosable(false).AutomationId("InfoBarError")).Grid(row: 2, column: 0),
                 Grid(columns: [GridSize.Star(), GridSize.Auto], rows: [GridSize.Star()],
                         table.IsVisible(visible.Length > 0).Grid(row: 0, column: 0),
                         TextBlock(resource("ContainersNoMatches")).AutomationId("TxtContainerNoMatches")
@@ -132,7 +142,7 @@ public sealed class ContainerPanelsComponent : Component<ContainerPanelsProps>
 /// <summary>Immutable row inputs for ID-dispatched container actions.</summary>
 public sealed record ContainerActionsProps(Container Row, ContainerRowOperation Operation,
     ContainerListRuntime List, ContainerDetailsRuntime Details, ContainerLogsRuntime Logs, ContainerShellRuntime Shell,
-    Func<string, string> Resource, Func<Container, Task<bool>> ConfirmDelete);
+    Func<string, string> Resource, Func<Container, Task<bool>> ConfirmDelete, bool IsBulkRunning = false);
 
 /// <summary>Owns the small native menu adapter needed to preserve menu-item AutomationIds.</summary>
 public sealed class ContainerActionsComponent : Component<ContainerActionsProps>
@@ -153,7 +163,7 @@ public sealed class ContainerActionsComponent : Component<ContainerActionsProps>
             foreach (var binding in _items) binding.Item.Click -= binding.Handler;
             _items.Clear();
         }, this);
-        bool busy = Props.Operation != ContainerRowOperation.None;
+        bool busy = Props.IsBulkRunning || Props.Operation != ContainerRowOperation.None;
         bool running = Props.Row.State == ContainerState.Running;
         bool stopped = Props.Row.State == ContainerState.Stopped;
         bool startVisible = Props.Operation == ContainerRowOperation.Starting

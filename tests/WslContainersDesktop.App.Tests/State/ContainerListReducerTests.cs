@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using WslContainersDesktop.Domain;
 using WslContainersDesktop_App.State;
 
@@ -6,6 +7,40 @@ namespace WslContainersDesktop_App_Tests.State;
 [TestClass]
 public sealed class ContainerListReducerTests
 {
+    [TestMethod]
+    public void Selection_FilterAndRefresh_NeverKeepHiddenTargetsAndSortKeepsIds()
+    {
+        var state = new ContainerListState { Containers = [Row("a"), Row("b", ContainerState.Running)] };
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.SelectionChanged("a", true));
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.SelectionChanged("b", true));
+        Assert.HasCount(2, state.SelectedIds);
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.SortChanged(ContainerSortOrder.NameDescending));
+        Assert.HasCount(2, state.SelectedIds);
+        long revision = state.SelectionRevision;
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.FilterChanged(ContainerStateFilter.Running));
+        Assert.IsEmpty(state.SelectedIds);
+        Assert.IsGreaterThan(revision, state.SelectionRevision);
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.SelectionChanged("a", true));
+        Assert.IsEmpty(state.SelectedIds);
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.SelectionChanged("b", true));
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.Loaded([Row("b")]));
+        Assert.IsEmpty(state.SelectedIds);
+    }
+
+    [TestMethod]
+    public void PrepareBulk_SelectedRows_ExcludesBusyIneligibleAndMissingTargets()
+    {
+        var state = new ContainerListState
+        {
+            Containers = [Row("a"), Row("b", ContainerState.Running), Row("c")],
+            SelectedIds = new[] { "a", "b", "c", "missing" }.ToImmutableHashSet(),
+            PendingOperations = System.Collections.Immutable.ImmutableDictionary<string, ContainerRowOperation>.Empty.Add("c", ContainerRowOperation.Starting),
+        };
+        CollectionAssert.AreEqual(new[] { "a" }, state.PrepareBulk(ContainerRowOperation.Starting).Rows.Select(row => row.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { "b" }, state.PrepareBulk(ContainerRowOperation.Stopping).Rows.Select(row => row.Id).ToArray());
+        Assert.IsEmpty(state.PrepareBulk(ContainerRowOperation.Deleting).Rows);
+    }
+
     [TestMethod]
     public void Projection_SearchAndFilter_CombineWithoutChangingAuthoritativeRows()
     {

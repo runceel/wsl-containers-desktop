@@ -32,7 +32,7 @@ public sealed class ContainersScreenHost : ContentControl, IDisposable
         VerticalContentAlignment = VerticalAlignment.Stretch;
         Content = _host;
         _host.Mount(new ContainersComponent(runtime, details, logs, shell, layout, resource, ConfirmDeleteAsync,
-            openLogsWindow, openShellWindow));
+            openLogsWindow, openShellWindow, ConfirmBulkStopAsync));
         Loaded += ContainersPage_Loaded;
     }
 
@@ -64,6 +64,34 @@ public sealed class ContainersScreenHost : ContentControl, IDisposable
             DefaultButton = ContentDialogButton.Close,
         };
         AutomationProperties.SetAutomationId(dialog, "DeleteConfirmationDialog");
+        _dialog = dialog;
+        try { return await dialog.ShowAsync() == ContentDialogResult.Primary && !_disposed; }
+        finally { _dialog = null; }
+    }
+
+    private async Task<bool> ConfirmBulkStopAsync(ContainerBulkRequest request)
+    {
+        if (_disposed || _dialog is not null) return false;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = _resource("ContainersBulkStopTitle"),
+            Content = new ScrollViewer
+            {
+                MaxHeight = 320,
+                Content = new TextBlock
+                {
+                    Text = _resource("ContainersBulkStopMessage") + Environment.NewLine
+                        + string.Join(Environment.NewLine, request.Rows.Select(row => $"{row.Name} ({row.Id})")),
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true,
+                },
+            },
+            PrimaryButtonText = _resource("ContainersBulkStop"),
+            CloseButtonText = _resource("DeleteConfirmationDialog_CloseButtonText"),
+            DefaultButton = ContentDialogButton.Close,
+        };
+        AutomationProperties.SetAutomationId(dialog, "BulkStopConfirmationDialog");
         _dialog = dialog;
         try { return await dialog.ShowAsync() == ContentDialogResult.Primary && !_disposed; }
         finally { _dialog = null; }

@@ -677,4 +677,16 @@
   <data name="ContainersSortImageAscending" xml:space="preserve"><value>Image (A–Z)</value></data>
   <data name="ContainersSortNewestFirst" xml:space="preserve"><value>Newest first</value></data>
   <data name="ContainersNoMatches" xml:space="preserve"><value>No containers match your search and state filter.</value></data>
+  <data name="ContainersSelectRow" xml:space="preserve"><value>Select {0} ({1})</value></data>
+  <data name="ContainersSelectedCount" xml:space="preserve"><value>Selected: {0}</value></data>
+  <data name="ContainersBulkStart" xml:space="preserve"><value>Start selected</value></data>
+  <data name="ContainersBulkStop" xml:space="preserve"><value>Stop selected</value></data>
+  <data name="ContainersClearSelection" xml:space="preserve"><value>Clear selection</value></data>
+  <data name="ContainersSelectionHint" xml:space="preserve"><value>Only eligible selected containers are affected. Changing search or state clears selection.</value></data>
+  <data name="ContainersBulkResults" xml:space="preserve"><value>Batch results</value></data>
+  <data name="ContainersBulkSucceeded" xml:space="preserve"><value>Succeeded</value></data>
+  <data name="ContainersBulkFailed" xml:space="preserve"><value>Failed</value></data>
+  <data name="ContainersBulkSkipped" xml:space="preserve"><value>Skipped (target changed or unavailable)</value></data>
+  <data name="ContainersBulkStopTitle" xml:space="preserve"><value>Stop selected containers?</value></data>
+  <data name="ContainersBulkStopMessage" xml:space="preserve"><value>The following containers will be stopped. Their running work may be interrupted.</value></data>
 </root>

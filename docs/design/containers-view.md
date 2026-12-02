@@ -10,7 +10,7 @@ immutable session snapshotとpure reducer、非同期操作を所有するruntim
 
 | session | 所有する状態と副作用 |
 |---|---|
-| 一覧 | authoritative行と検索・状態filter・表示順のprojection、ID単位のbusy、取得と起動・停止・再起動・削除 |
+| 一覧 | authoritative行と検索・状態filter・表示順のprojection、可視ID選択、単一batchと個別結果、ID単位のbusy、取得と起動・停止・再起動・削除 |
 | 詳細 | 選択中の詳細snapshot、表示、取得と選択世代 |
 | ログ | 選択、表示・pause・error、bounded出力、snapshot取得とlive reader |
 | シェル | 選択、共有入力・出力・busy・接続状態、exec・送信・reader |
@@ -36,6 +36,20 @@ Reactor hostとnative controlをsessionに含めず、行のrecycleや画面の�
 
 確認ダイアログはPageが所有する。確認後もhostが有効であることを要求し、
 破棄後の承認で削除を開始しない。native menuの購読とUIAはrowの再利用時も最新の対象を使う。
+
+## 一括起動・停止の安全境界
+
+一括対象は可視行の明示的なID選択だけであり、検索・状態filter変更で解除する。
+refreshや操作で非表示・消失した対象を除き、並べ替えでは選択の同一性を保持する。
+選択は共有一覧sessionに属し、共通ListViewのSelectionMode=Noneや固定アクション領域を変更しない。
+判断は[ADR-0024](../adr/0024-bound-container-batches-to-explicit-visible-selection.md)を参照。
+
+停止の確認はPageが所有し、対象名とIDを提示する。承認を選択世代に限定し、
+host破棄・対象identityや可視性の変化を越えて操作しない。runtimeは各対象の操作可能状態と
+ID単位の排他を再検証する。一括実行中は追加batchと行のライフサイクル操作を抑止する。
+処理済みの成功・失敗・対象外は行から独立した一覧sessionに保持し、部分失敗で残りを打ち切らない。
+最後に一覧を再同期するが、成功済み操作をtransactionとして巻き戻さない。
+対象操作は起動・停止だけで、削除・再起動や非表示の暗黙選択へ拡張しない。
 
 ## 共有readerと入力
 

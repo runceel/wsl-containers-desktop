@@ -74,6 +74,7 @@ docs/adr/NNNN-kebab-case-title.md
 | [0021](0021-simplify-agent-workflow.md) | TDDとADRの契約を残してagent運用を軽量化する | Superseded by ADR-0022 |
 | [0022](0022-use-built-in-independent-review.md) | 専用agentを定義せず組み込みagentで独立レビューを行う | Accepted |
 | [0023](0023-adopt-reactor-with-virtualized-winui-tables.md) | Reactorと仮想化WinUI表でPresentationを構築する | Accepted |
+| [0024](0024-bound-container-batches-to-explicit-visible-selection.md) | コンテナー一括操作を明示された可視選択へ限定する | Accepted |
 
 新しいADRを追加したら、この表にも1行追加すること。
 過去ADR本文の廃止済agent/skillへの参照は当時の記録として保持する。

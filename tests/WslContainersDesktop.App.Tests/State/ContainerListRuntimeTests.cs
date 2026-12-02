@@ -8,6 +8,140 @@ namespace WslContainersDesktop_App_Tests.State;
 [TestClass]
 public sealed class ContainerListRuntimeTests
 {
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Bulk_RefreshChangesConfirmedIdentityOrCapability_SkipsTarget(bool metadataChanged)
+    {
+        var service = new FakeContainerManagementService();
+        var runtime = new ContainerListRuntime(service);
+        Container original = Row("a", ContainerState.Running);
+        runtime.Store.Dispatch(new ContainerListAction.Loaded([original]));
+        runtime.Store.Dispatch(new ContainerListAction.SelectionChanged("a", true));
+        ContainerBulkRequest request = runtime.Store.GetSnapshot().PrepareBulk(ContainerRowOperation.Stopping);
+        runtime.Store.Dispatch(new ContainerListAction.Loaded([metadataChanged
+            ? original with { Name = "replacement" } : original with { State = ContainerState.Stopped }]));
+        await runtime.ExecuteBulkAsync(request);
+        Assert.IsEmpty(service.StopCalls);
+        Assert.AreEqual(ContainerBulkOutcome.Skipped, runtime.Store.GetSnapshot().BulkResults.Single().Outcome);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task Bulk_FirstTargetFails_ContinuesToSuccessWithoutLosingFailure()
+    {
+        var service = new FakeContainerManagementService
+        {
+            StartException = new InvalidOperationException("first failed"),
+            StartResult = Row("b", ContainerState.Running),
+            DefaultContainers = [Row("a"), Row("b", ContainerState.Running)],
+        };
+        var runtime = new ContainerListRuntime(service);
+        runtime.Store.Dispatch(new ContainerListAction.Loaded([Row("a"), Row("b")]));
+        runtime.Store.Dispatch(new ContainerListAction.SelectionChanged("a", true));
+        runtime.Store.Dispatch(new ContainerListAction.SelectionChanged("b", true));
+        Action unsubscribe = runtime.Store.Subscribe(() =>
+        {
+            if (runtime.Store.GetSnapshot().BulkResults.Length == 1) service.StartException = null;
+        });
+        await runtime.ExecuteBulkAsync(runtime.Store.GetSnapshot().PrepareBulk(ContainerRowOperation.Starting));
+        unsubscribe();
+        CollectionAssert.AreEqual(new[] { ContainerBulkOutcome.Failed, ContainerBulkOutcome.Succeeded },
+            runtime.Store.GetSnapshot().BulkResults.Select(result => result.Outcome).ToArray());
+        Assert.AreEqual("first failed", runtime.Store.GetSnapshot().ErrorMessage);
+        Assert.AreEqual(1, service.GetContainersCallCount);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task Bulk_Shutdown_JoinsActiveTargetWithoutStartingQueuedTarget()
+    {
+        var service = new FakeContainerManagementService
+        {
+            StartAsyncGate = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            StartResult = Row("a", ContainerState.Running),
+        };
+        var runtime = new ContainerListRuntime(service);
+        runtime.Store.Dispatch(new ContainerListAction.Loaded([Row("a"), Row("b")]));
+        runtime.Store.Dispatch(new ContainerListAction.SelectionChanged("a", true));
+        runtime.Store.Dispatch(new ContainerListAction.SelectionChanged("b", true));
+        Task work = runtime.ExecuteBulkAsync(runtime.Store.GetSnapshot().PrepareBulk(ContainerRowOperation.Starting));
+        Task shutdown = runtime.ShutdownAsync();
+        Assert.IsFalse(shutdown.IsCompleted);
+        ContainerListState before = runtime.Store.GetSnapshot();
+        service.StartAsyncGate.SetResult(service.StartResult);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => work);
+        await shutdown;
+        CollectionAssert.AreEqual(new[] { "a" }, service.StartCalls.ToArray());
+        Assert.AreSame(before, runtime.Store.GetSnapshot());
+    }
+
+    [TestMethod]
+    public async Task Bulk_PartialFailure_ContinuesAndRetainsIndividualOutcomesWithOneRefresh()
+    {
+        var service = new FakeContainerManagementService
+        {
+            StartException = new InvalidOperationException("start failed"),
+            DefaultContainers = [Row("a"), Row("b")],
+        };
+        var runtime = new ContainerListRuntime(service);
+        runtime.Store.Dispatch(new ContainerListAction.Loaded([Row("a"), Row("b")]));
+        runtime.Store.Dispatch(new ContainerListAction.SelectionChanged("a", true));
+        runtime.Store.Dispatch(new ContainerListAction.SelectionChanged("b", true));
+        await runtime.ExecuteBulkAsync(runtime.Store.GetSnapshot().PrepareBulk(ContainerRowOperation.Starting));
+        CollectionAssert.AreEqual(new[] { "a", "b" }, service.StartCalls.ToArray());
+        Assert.HasCount(2, runtime.Store.GetSnapshot().BulkResults);
+        Assert.IsTrue(runtime.Store.GetSnapshot().BulkResults.All(result =>
+            result.Outcome == ContainerBulkOutcome.Failed && result.ErrorMessage == "start failed"));
+        Assert.AreEqual(1, service.GetContainersCallCount);
+        Assert.IsFalse(runtime.Store.GetSnapshot().IsBulkRunning);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task Bulk_ChangedFilterAfterConfirmation_SkipsAllTargetsWithoutIssuingStop()
+    {
+        var service = new FakeContainerManagementService();
+        var runtime = new ContainerListRuntime(service);
+        runtime.Store.Dispatch(new ContainerListAction.Loaded([Row("a", ContainerState.Running)]));
+        runtime.Store.Dispatch(new ContainerListAction.SelectionChanged("a", true));
+        ContainerBulkRequest request = runtime.Store.GetSnapshot().PrepareBulk(ContainerRowOperation.Stopping);
+        runtime.Store.Dispatch(new ContainerListAction.SearchChanged("missing"));
+        await runtime.ExecuteBulkAsync(request);
+        Assert.IsEmpty(service.StopCalls);
+        Assert.AreEqual(ContainerBulkOutcome.Skipped, runtime.Store.GetSnapshot().BulkResults.Single().Outcome);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task Bulk_InFlight_RejectsDuplicateAndSingleRowDispatchAndSkipsDisappearedQueuedTarget()
+    {
+        var service = new FakeContainerManagementService
+        {
+            StartAsyncGate = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            StartResult = Row("a", ContainerState.Running),
+            DefaultContainers = [Row("a", ContainerState.Running)],
+        };
+        var runtime = new ContainerListRuntime(service);
+        runtime.Store.Dispatch(new ContainerListAction.Loaded([Row("a"), Row("b")]));
+        runtime.Store.Dispatch(new ContainerListAction.SelectionChanged("a", true));
+        runtime.Store.Dispatch(new ContainerListAction.SelectionChanged("b", true));
+        ContainerBulkRequest request = runtime.Store.GetSnapshot().PrepareBulk(ContainerRowOperation.Starting);
+        Task work = runtime.ExecuteBulkAsync(request);
+        Assert.IsTrue(runtime.Store.GetSnapshot().IsBulkRunning);
+        await runtime.ExecuteBulkAsync(request);
+        await runtime.StartAsync("b");
+        Assert.HasCount(1, service.StartCalls);
+        runtime.Store.Dispatch(new ContainerListAction.Loaded([Row("a")]));
+        service.StartAsyncGate.SetResult(service.StartResult);
+        await work;
+        Assert.HasCount(1, service.StartCalls);
+        CollectionAssert.AreEqual(new[] { ContainerBulkOutcome.Succeeded, ContainerBulkOutcome.Skipped },
+            runtime.Store.GetSnapshot().BulkResults.Select(result => result.Outcome).ToArray());
+        Assert.IsEmpty(runtime.Store.GetSnapshot().PendingOperations);
+        await runtime.ShutdownAsync();
+    }
+
     private static Container Row(string id = "a", ContainerState state = ContainerState.Stopped) =>
         new(id, $"name-{id}", "ubuntu:latest", state, DateTimeOffset.UnixEpoch);
 
