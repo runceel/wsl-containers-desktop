@@ -23,6 +23,35 @@ namespace WslContainersDesktop_App_Tests.Components;
 public sealed class ContainersComponentTests
 {
     [UITestMethod]
+    public Task Projection_NativeInputs_FilterRowsAndKeepSearchControl() => RunOnUIThreadAsync(async () =>
+    {
+        var service = new FakeContainerManagementService
+        {
+            DefaultContainers = [Row(ContainerState.Stopped), Row(ContainerState.Running) with { Id = "b", Name = "beta", Image = "other" }],
+        };
+        await using var sessions = new Sessions(service);
+        await sessions.List.RefreshAsync();
+        using var fixture = sessions.Mount();
+        await UntilAsync(() => Find<TextBox>(fixture.Host, "TxtContainerSearch") is not null);
+        TextBox search = Find<TextBox>(fixture.Host, "TxtContainerSearch")!;
+        ListView list = Find<ListView>(fixture.Host, "LstContainers")!;
+        search.Text = "OTHER";
+        await UntilAsync(() => list.Items.Count == 1 && Find<Button>(list, "BtnStop_b") is not null);
+        Assert.AreSame(search, Find<TextBox>(fixture.Host, "TxtContainerSearch"));
+        ComboBox filter = Find<ComboBox>(fixture.Host, "CmbContainerStateFilter")!;
+        filter.SelectedIndex = (int)ContainerStateFilter.Stopped;
+        await UntilAsync(() => list.Items.Count == 0);
+        Assert.AreEqual("localized:ContainersNoMatches", Find<TextBlock>(fixture.Host, "TxtContainerNoMatches")!.Text);
+        search.Text = "";
+        await UntilAsync(() => list.Items.Count == 1 && Find<Button>(list, "BtnStart_a") is not null);
+        filter.SelectedIndex = 0;
+        Find<ComboBox>(fixture.Host, "CmbContainerSort")!.SelectedIndex = (int)ContainerSortOrder.NameDescending;
+        await UntilAsync(() => list.Items.Count == 2 && sessions.List.Store.GetSnapshot().VisibleContainers[0].Id == "b");
+        Assert.AreEqual(ListViewSelectionMode.None, list.SelectionMode);
+        Assert.AreEqual(0, service.StartCalls.Count + service.StopCalls.Count);
+    });
+
+    [UITestMethod]
     public Task Render_UnknownState_LeavesStateEmptyWithoutLookingUpEmptyResource() => RunOnUIThreadAsync(async () =>
     {
         var service = new FakeContainerManagementService { DefaultContainers = [Row((ContainerState)99)] };

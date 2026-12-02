@@ -6,6 +6,43 @@ namespace WslContainersDesktop_App_Tests.State;
 [TestClass]
 public sealed class ContainerListReducerTests
 {
+    [TestMethod]
+    public void Projection_SearchAndFilter_CombineWithoutChangingAuthoritativeRows()
+    {
+        Container running = Row("z", ContainerState.Running) with { Image = "Demo:V1" };
+        var state = new ContainerListState { Containers = [Row("a"), running, Row("unknown", (ContainerState)99)] };
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.SearchChanged("  DEMO  "));
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.FilterChanged(ContainerStateFilter.Running));
+        CollectionAssert.AreEqual(new[] { "z" }, state.VisibleContainers.Select(row => row.Id).ToArray());
+        Assert.AreSame(running, state.VisibleContainers[0]);
+        Assert.HasCount(3, state.Containers);
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.SearchChanged("missing"));
+        Assert.IsEmpty(state.VisibleContainers);
+        Assert.IsFalse(state.IsEmpty);
+    }
+
+    [TestMethod]
+    public void Projection_SortAndRefresh_PreserveStableTiesInputsAndDefaultOrder()
+    {
+        Container z = Row("z") with { Name = "same", Image = "z", CreatedAt = DateTimeOffset.UnixEpoch.AddDays(1) };
+        Container a = Row("a") with { Name = "SAME", Image = "a" };
+        var state = new ContainerListState { Containers = [z, a, Row("b")] };
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.SortChanged(ContainerSortOrder.NameAscending));
+        CollectionAssert.AreEqual(new[] { "b", "z", "a" }, state.VisibleContainers.Select(row => row.Id).ToArray());
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.SortChanged(ContainerSortOrder.NameDescending));
+        CollectionAssert.AreEqual(new[] { "z", "a", "b" }, state.VisibleContainers.Select(row => row.Id).ToArray());
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.SortChanged(ContainerSortOrder.ImageAscending));
+        Assert.AreEqual("a", state.VisibleContainers[0].Id);
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.SortChanged(ContainerSortOrder.NewestFirst));
+        Assert.AreEqual("z", state.VisibleContainers[0].Id);
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.SearchChanged("  "));
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.Loaded([a, z]));
+        Assert.AreEqual("  ", state.SearchText);
+        Assert.AreEqual(ContainerSortOrder.NewestFirst, state.SortOrder);
+        state = ContainerListReducer.Reduce(state, new ContainerListAction.SortChanged(ContainerSortOrder.Default));
+        CollectionAssert.AreEqual(new[] { "a", "z" }, state.VisibleContainers.Select(row => row.Id).ToArray());
+    }
+
     private static Container Row(string id = "a", ContainerState state = ContainerState.Stopped) =>
         new(id, $"name-{id}", "ubuntu:latest", state, DateTimeOffset.UnixEpoch);
 

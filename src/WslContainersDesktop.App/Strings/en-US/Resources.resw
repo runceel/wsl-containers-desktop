@@ -664,4 +664,17 @@
   <data name="ShutdownErrorDialog_CloseButtonText" xml:space="preserve">
     <value>Close</value>
   </data>
+  <data name="ContainersSearchLabel" xml:space="preserve"><value>Search containers</value></data>
+  <data name="ContainersSearchPlaceholder" xml:space="preserve"><value>Name or image</value></data>
+  <data name="ContainersFilterLabel" xml:space="preserve"><value>State</value></data>
+  <data name="ContainersFilterAll" xml:space="preserve"><value>All states</value></data>
+  <data name="ContainersFilterRunning" xml:space="preserve"><value>Running</value></data>
+  <data name="ContainersFilterStopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="ContainersSortLabel" xml:space="preserve"><value>Sort by</value></data>
+  <data name="ContainersSortDefault" xml:space="preserve"><value>Default order</value></data>
+  <data name="ContainersSortNameAscending" xml:space="preserve"><value>Name (A–Z)</value></data>
+  <data name="ContainersSortNameDescending" xml:space="preserve"><value>Name (Z–A)</value></data>
+  <data name="ContainersSortImageAscending" xml:space="preserve"><value>Image (A–Z)</value></data>
+  <data name="ContainersSortNewestFirst" xml:space="preserve"><value>Newest first</value></data>
+  <data name="ContainersNoMatches" xml:space="preserve"><value>No containers match your search and state filter.</value></data>
 </root>

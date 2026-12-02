@@ -4,6 +4,12 @@ using WslContainersDesktop.Domain;
 
 namespace WslContainersDesktop_App.State;
 
+/// <summary>Filters the authoritative list without changing backend queries.</summary>
+public enum ContainerStateFilter { All, Running, Stopped }
+
+/// <summary>Explicit display ordering; Default preserves the backend order.</summary>
+public enum ContainerSortOrder { Default, NameAscending, NameDescending, ImageAscending, NewestFirst }
+
 /// <summary>Stable identity for the existing container table's immutable metadata.</summary>
 public static class ContainerIdentity
 {
@@ -15,6 +21,35 @@ public static class ContainerIdentity
 /// <summary>Immutable container rows and ID-owned in-flight operations.</summary>
 public sealed record ContainerListState
 {
+    /// <summary>Gets the shared name/image search input.</summary>
+    public string SearchText { get; init; } = "";
+    /// <summary>Gets the current lifecycle filter.</summary>
+    public ContainerStateFilter StateFilter { get; init; }
+    /// <summary>Gets the explicit display order.</summary>
+    public ContainerSortOrder SortOrder { get; init; }
+    /// <summary>Gets the visible rows without changing authoritative identities.</summary>
+    public ImmutableArray<Container> VisibleContainers
+    {
+        get
+        {
+            string query = SearchText.Trim();
+            IEnumerable<Container> rows = Containers.Where(row =>
+                (query.Length == 0 || row.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || row.Image.Contains(query, StringComparison.OrdinalIgnoreCase))
+                && (StateFilter == ContainerStateFilter.All
+                    || StateFilter == ContainerStateFilter.Running && row.State == ContainerState.Running
+                    || StateFilter == ContainerStateFilter.Stopped && row.State == ContainerState.Stopped));
+            rows = SortOrder switch
+            {
+                ContainerSortOrder.NameAscending => rows.OrderBy(row => row.Name, StringComparer.OrdinalIgnoreCase),
+                ContainerSortOrder.NameDescending => rows.OrderByDescending(row => row.Name, StringComparer.OrdinalIgnoreCase),
+                ContainerSortOrder.ImageAscending => rows.OrderBy(row => row.Image, StringComparer.OrdinalIgnoreCase),
+                ContainerSortOrder.NewestFirst => rows.OrderByDescending(row => row.CreatedAt),
+                _ => rows,
+            };
+            return rows.ToImmutableArray();
+        }
+    }
     /// <summary>Gets authoritative or optimistically updated rows.</summary>
     public ImmutableArray<Container> Containers { get; init; } = [];
     /// <summary>Gets in-flight operations independently of virtualized rows.</summary>
@@ -33,6 +68,12 @@ public sealed record ContainerListState
 /// <summary>Pure transitions for container listing and lifecycle operations.</summary>
 public abstract record ContainerListAction
 {
+    /// <summary>Changes the name/image search input.</summary>
+    public sealed record SearchChanged(string Text) : ContainerListAction;
+    /// <summary>Changes the lifecycle filter.</summary>
+    public sealed record FilterChanged(ContainerStateFilter Filter) : ContainerListAction;
+    /// <summary>Changes the display order.</summary>
+    public sealed record SortChanged(ContainerSortOrder Order) : ContainerListAction;
     /// <summary>Starts a list query.</summary>
     public sealed record LoadStarted : ContainerListAction;
     /// <summary>Publishes authoritative rows.</summary>
@@ -59,6 +100,9 @@ public static class ContainerListReducer
     /// <summary>Applies a container transition.</summary>
     public static ContainerListState Reduce(ContainerListState state, ContainerListAction action) => action switch
     {
+        ContainerListAction.SearchChanged search => state with { SearchText = search.Text },
+        ContainerListAction.FilterChanged filter => state with { StateFilter = filter.Filter },
+        ContainerListAction.SortChanged sort => state with { SortOrder = sort.Order },
         ContainerListAction.LoadStarted => state with { IsLoading = true },
         ContainerListAction.Loaded loaded => state with
         {

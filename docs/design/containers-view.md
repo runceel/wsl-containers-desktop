@@ -10,7 +10,7 @@ immutable session snapshotとpure reducer、非同期操作を所有するruntim
 
 | session | 所有する状態と副作用 |
 |---|---|
-| 一覧 | 表示行、ID単位のbusy、取得と起動・停止・再起動・削除 |
+| 一覧 | authoritative行と検索・状態filter・表示順のprojection、ID単位のbusy、取得と起動・停止・再起動・削除 |
 | 詳細 | 選択中の詳細snapshot、表示、取得と選択世代 |
 | ログ | 選択、表示・pause・error、bounded出力、snapshot取得とlive reader |
 | シェル | 選択、共有入力・出力・busy・接続状態、exec・送信・reader |
@@ -28,6 +28,8 @@ Reactor hostとnative controlをsessionに含めず、行のrecycleや画面の�
 
 行のstable identityと操作対象のIDを区別する。実状態とbusyの変化でrow keyを変えず、
 同keyの更新でsource Resetや全行の再生成を行わない。
+検索・状態filter・並べ替えはPresentationだけで適用し、backendの取得契約と元の順序を変えない。
+表示条件は一覧sessionに属し、画面再生成やrefreshで失わない。
 非同期操作の結果は捕捉済みの古い行ではなく、共有sessionの対象IDへ反映する。
 取得世代とmutationの境界によって、古い取得結果による削除済み行の復活や新しい失敗の消去を防ぐ。
 操作成功後の再取得失敗では、受理した操作結果を巻き戻さない。

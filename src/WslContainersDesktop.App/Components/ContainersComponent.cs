@@ -17,10 +17,16 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
     Func<string, string> resource, Func<Container, Task<bool>> confirmDelete,
     Action openLogsWindow, Action openShellWindow) : Component
 {
+    private readonly ControlledTextInput _search = new(
+        () => runtime.Store.GetSnapshot().SearchText,
+        text => runtime.Store.Dispatch(new ContainerListAction.SearchChanged(text)));
+
     /// <summary>Builds the container screen.</summary>
     public override Element Render()
     {
         ContainerListState state = UseExternalStore(runtime.Store.Subscribe, runtime.Store.GetSnapshot);
+        UseEffect(() => () => _search.Dispose(), this);
+        var visible = state.VisibleContainers;
         string DisplayState(Container row)
         {
             string key = ContainerDisplayStateResourceKeySelector.GetResourceKey(
@@ -29,7 +35,7 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
         }
         string[] splitters = ["SpltContainersNameImage", "SpltContainersImageState", "SpltContainersStateCreated"];
         Element table = Component<VirtualizedTableComponent<Container>, VirtualizedTableProps<Container>>(
-            new(layout, state.Containers, ContainerIdentity.Key,
+            new(layout, visible, ContainerIdentity.Key,
                 new[] { "Name", "Image", "State", "CreatedAt" }
                     .Select(name => TextBlock(resource($"TxtColumnHeader{name}.Text")).SemiBold()).ToArray(),
                 row =>
@@ -45,7 +51,7 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
                 splitters.Select(id => resource($"{id}.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name")).ToArray()));
         Element panel = Component<ContainerPanelsComponent, ContainerPanelsProps>(
             new(details, logs, shell, resource, openLogsWindow, openShellWindow));
-        return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Auto, GridSize.Star()],
+        return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star()],
                 Border(Grid(columns: [GridSize.Px(4), GridSize.Star(), GridSize.Auto], rows: [GridSize.Auto],
                         Border(TextBlock("")).ApplyStyle("WslContainersHeaderAccentStyle").Grid(row: 0, column: 0),
                         VStack(
@@ -55,10 +61,33 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
                             .AutomationId("BtnRefresh").VerticalAlignment(VerticalAlignment.Bottom).Grid(row: 0, column: 2))
                     .Set(grid => grid.ColumnSpacing = 16))
                     .ApplyStyle("WslContainersSurfaceStyle").Grid(row: 0, column: 0),
+                Grid(columns: [GridSize.Star(), GridSize.Auto, GridSize.Auto], rows: [GridSize.Auto],
+                    new TextBoxElement(PlaceholderText: resource("ContainersSearchPlaceholder"))
+                        { Header = resource("ContainersSearchLabel") }
+                        .AutomationId("TxtContainerSearch").AutomationName(resource("ContainersSearchLabel"))
+                        .Set(_search.Apply).Grid(row: 0, column: 0),
+                    VStack(4, TextBlock(resource("ContainersFilterLabel")),
+                        new ComboBoxElement(Enum.GetNames<ContainerStateFilter>().Select(value => resource($"ContainersFilter{value}")).ToArray(),
+                            (int)state.StateFilter, index =>
+                            {
+                                if (index >= 0) runtime.Store.Dispatch(new ContainerListAction.FilterChanged((ContainerStateFilter)index));
+                            }).AutomationId("CmbContainerStateFilter").AutomationName(resource("ContainersFilterLabel")))
+                        .Grid(row: 0, column: 1),
+                    VStack(4, TextBlock(resource("ContainersSortLabel")),
+                        new ComboBoxElement(Enum.GetNames<ContainerSortOrder>().Select(value => resource($"ContainersSort{value}")).ToArray(),
+                            (int)state.SortOrder, index =>
+                            {
+                                if (index >= 0) runtime.Store.Dispatch(new ContainerListAction.SortChanged((ContainerSortOrder)index));
+                            }).AutomationId("CmbContainerSort").AutomationName(resource("ContainersSortLabel")))
+                        .Grid(row: 0, column: 2))
+                    .Set(grid => grid.ColumnSpacing = 8).Grid(row: 1, column: 0),
                 (InfoBar(message: state.ErrorMessage) with { IsOpen = !string.IsNullOrEmpty(state.ErrorMessage) })
-                    .Error().IsClosable(false).AutomationId("InfoBarError").Grid(row: 1, column: 0),
+                    .Error().IsClosable(false).AutomationId("InfoBarError").Grid(row: 2, column: 0),
                 Grid(columns: [GridSize.Star(), GridSize.Auto], rows: [GridSize.Star()],
-                        table.IsVisible(!state.IsEmpty).Grid(row: 0, column: 0),
+                        table.IsVisible(visible.Length > 0).Grid(row: 0, column: 0),
+                        TextBlock(resource("ContainersNoMatches")).AutomationId("TxtContainerNoMatches")
+                            .HorizontalAlignment(HorizontalAlignment.Center).VerticalAlignment(VerticalAlignment.Center)
+                            .IsVisible(!state.IsEmpty && visible.IsEmpty).Grid(row: 0, column: 0),
                         Border(VStack(8,
                                 TextBlock(resource("TxtEmptyStateTitle.Text")).AutomationId("TxtEmptyStateTitle")
                                     .HorizontalAlignment(HorizontalAlignment.Center).ApplyStyle("SubtitleTextBlockStyle"),
@@ -68,7 +97,7 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
                             .HorizontalAlignment(HorizontalAlignment.Center).VerticalAlignment(VerticalAlignment.Center)
                             .IsVisible(state.IsEmpty).Grid(row: 0, column: 0),
                         panel.Grid(row: 0, column: 1))
-                    .Set(grid => grid.ColumnSpacing = 16).Grid(row: 2, column: 0))
+                    .Set(grid => grid.ColumnSpacing = 16).Grid(row: 3, column: 0))
             .Padding(new Thickness(24, 16, 24, 16)).Set(grid => grid.RowSpacing = 16);
     }
 
