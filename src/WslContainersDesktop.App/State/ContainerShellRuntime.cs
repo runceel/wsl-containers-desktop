@@ -173,6 +173,7 @@ public sealed class ContainerShellRuntime
     {
         ExecOwner? owner = null;
         string submitted = string.Empty;
+        long historyRevision = 0;
         var joined = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool succeeded = false;
         try
@@ -189,6 +190,7 @@ public sealed class ContainerShellRuntime
                         return;
                     }
                     submitted = Store.GetSnapshot().CommandText;
+                    historyRevision = Store.GetSnapshot().HistoryRevision;
                     if (string.IsNullOrWhiteSpace(submitted.TrimEnd('\r', '\n'))) return;
                     owner = current;
                     owner.SendJoined = joined.Task;
@@ -225,6 +227,8 @@ public sealed class ContainerShellRuntime
                     await OnUiAsync(() =>
                     {
                         owner.IsSending = false;
+                        if (succeeded)
+                            Store.Dispatch(new ContainerShellAction.CommandSent(owner.Id, submitted.TrimEnd('\r', '\n'), historyRevision));
                         if (IsSelectedOwner(owner)) Store.Dispatch(new ContainerShellAction.SendFinished(succeeded ? submitted : null));
                     }, token).ConfigureAwait(false);
             }
@@ -347,6 +351,11 @@ public sealed class ContainerShellRuntime
         }
         finally { _switchGate.Release(); }
         try { await work.ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
+        try
+        {
+            await OnUiAsync(() => Store.Dispatch(new ContainerShellAction.ClearAllHistory()), CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception error) { failures.Add(error); }
         _switchGate.Dispose();
         ThrowFailures(failures);
     }

@@ -6,6 +6,79 @@ namespace WslContainersDesktop_App_Tests.State;
 public sealed class ContainerShellStateTests
 {
     [TestMethod]
+    public void RestoreDraft_AfterSendingRecalledCommand_PreservesUnsubmittedOriginalDraft()
+    {
+        var state = new ContainerShellState { SelectedId = "a", CommandText = "unfinished original" };
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.CommandSent("a", "echo recalled", 0));
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.RecallCommand("a", "echo recalled"));
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.SendFinished("echo recalled"));
+        Assert.AreEqual(string.Empty, state.CommandText);
+        Assert.AreEqual("unfinished original", state.RecallDraft);
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.RestoreDraft("a"));
+        Assert.AreEqual("unfinished original", state.CommandText);
+        Assert.IsNull(state.RecallDraft);
+    }
+
+    [TestMethod]
+    public void History_ContainerSwitchAndRecall_IsolatesCommandsAndRestoresOriginalDraft()
+    {
+        var state = new ContainerShellState { SelectedId = "a", CommandText = "unfinished" };
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.CommandSent("a", "echo a", 0));
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.CommandSent("b", "echo b", 0));
+        CollectionAssert.AreEqual(new[] { "echo a" }, state.CommandHistory.ToArray());
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.RecallCommand("b", "echo b"));
+        Assert.AreEqual("unfinished", state.CommandText);
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.RecallCommand("a", "echo a"));
+        Assert.AreEqual("echo a", state.CommandText);
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.InputChanged("edited recalled command"));
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.RecallCommand("a", "echo a"));
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.RestoreDraft("a"));
+        Assert.AreEqual("unfinished", state.CommandText);
+        Assert.IsNull(state.RecallDraft);
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.Opening("b"));
+        CollectionAssert.AreEqual(new[] { "echo b" }, state.CommandHistory.ToArray());
+    }
+
+    [TestMethod]
+    public void History_CapacityAndConsecutiveDuplicates_EvictsOldestCommandsAndLeastRecentlyUsedContainer()
+    {
+        var state = new ContainerShellState { SelectedId = "a" };
+        for (int i = 0; i < 55; i++)
+            state = ContainerShellReducer.Reduce(state, new ContainerShellAction.CommandSent("a", $"echo {i}", 0));
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.CommandSent("a", "echo 54", 0));
+        Assert.HasCount(50, state.CommandHistory);
+        Assert.AreEqual("echo 5", state.CommandHistory[0]);
+        Assert.AreEqual("echo 54", state.CommandHistory[^1]);
+        for (int i = 0; i < 19; i++)
+            state = ContainerShellReducer.Reduce(state, new ContainerShellAction.CommandSent($"id-{i}", "test", 0));
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.Opening("a"));
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.CommandSent("last", "test", 0));
+        Assert.HasCount(20, state.Histories);
+        Assert.IsFalse(state.Histories.Any(history => history.Id == "id-0"));
+        Assert.HasCount(50, state.CommandHistory);
+    }
+
+    [TestMethod]
+    public void ClearHistory_PendingSendsAndStaleMenu_DoNotResurrectClearedCommands()
+    {
+        var state = new ContainerShellState { SelectedId = "a", CommandText = "draft" };
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.CommandSent("a", "secret", 0));
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.CommandSent("b", "other", 0));
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.RecallCommand("a", "secret"));
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.ClearHistory("a"));
+        Assert.IsEmpty(state.CommandHistory);
+        Assert.IsNull(state.RecallDraft);
+        Assert.AreEqual("secret", state.CommandText);
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.CommandSent("a", "late", 0));
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.RecallCommand("a", "secret"));
+        Assert.IsEmpty(state.CommandHistory);
+        Assert.AreEqual("secret", state.CommandText);
+        Assert.HasCount(1, state.Histories);
+        state = ContainerShellReducer.Reduce(state, new ContainerShellAction.ClearAllHistory());
+        Assert.IsEmpty(state.Histories);
+    }
+
+    [TestMethod]
     public void Opening_NewSelection_ClearsOldOutputAndStatusButKeepsUnsubmittedInput()
     {
         var state = new ContainerShellState

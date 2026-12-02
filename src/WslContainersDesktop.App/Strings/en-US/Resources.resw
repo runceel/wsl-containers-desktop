@@ -707,4 +707,19 @@
   <data name="LogCopyFailed" xml:space="preserve">
     <value>Could not copy displayed logs.</value>
   </data>
+  <data name="ShellHistoryButton" xml:space="preserve">
+    <value>Command history</value>
+  </data>
+  <data name="ShellHistoryEmpty" xml:space="preserve">
+    <value>No commands sent yet</value>
+  </data>
+  <data name="ShellHistoryRestoreDraft" xml:space="preserve">
+    <value>Restore draft before recall</value>
+  </data>
+  <data name="ShellHistoryClear" xml:space="preserve">
+    <value>Clear this container's history</value>
+  </data>
+  <data name="ShellHistoryPrivacy" xml:space="preserve">
+    <value>History may contain secrets. It stays in app memory until cleared or the app exits (50 commands per container, up to 20 containers). Clearing does not erase the command input, output, or the container shell's own history.</value>
+  </data>
 </root>

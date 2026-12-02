@@ -16,6 +16,53 @@ namespace WslContainersDesktop_App_Tests.Components;
 [DoNotParallelize]
 public sealed class ContainerShellComponentTests
 {
+    [TestMethod]
+    public void HistoryLabel_LongUnicodeAndNewlines_PreservesTextElementsInSingleLineLabel()
+    {
+        string prefix = new('a', 119);
+        Assert.AreEqual(prefix + "😀...", ShellCommandHistoryMenu.FormatLabel(prefix + "😀tail"));
+        Assert.AreEqual("echo one  echo two end", ShellCommandHistoryMenu.FormatLabel("echo one\r\necho two\tend"));
+    }
+
+    [UITestMethod]
+    public Task History_TwoHosts_RecallsWithoutSendingRestoresDraftAndClearsSharedHistory() => RunOnUIThreadAsync(async () =>
+    {
+        var session = new FakeContainerExecSession();
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService { ExecSession = session });
+        await runtime.OpenAsync("a");
+        runtime.Store.Dispatch(new ContainerShellAction.InputChanged("echo first"));
+        await runtime.SendAsync();
+        runtime.Store.Dispatch(new ContainerShellAction.InputChanged("unfinished draft"));
+        using var inline = ReactorComponentFixture.Create<ContainerShellComponent, ContainerShellProps>(new(runtime, key => key, runtime.CloseAsync, () => { }));
+        using var popout = ReactorComponentFixture.Create<ContainerShellComponent, ContainerShellProps>(new(runtime, key => key, runtime.CloseAsync));
+        await UntilAsync(() => Find<Button>(inline.Host, "BtnShellHistory") is not null &&
+            Find<Button>(popout.Host, "ShellWindow_BtnShellHistory") is not null);
+        Button button = Find<Button>(inline.Host, "BtnShellHistory")!;
+        Invoke(button);
+        var menu = (MenuFlyout)button.Flyout;
+        await UntilAsync(() => menu.Items.Count > 0);
+        var command = (MenuFlyoutItem)menu.Items.First(item => AutomationProperties.GetAutomationId(item) == "ShellHistory_0");
+        ((IInvokeProvider)new MenuFlyoutItemAutomationPeer(command).GetPattern(PatternInterface.Invoke)).Invoke();
+        await UntilAsync(() => Find<TextBox>(popout.Host, "ShellWindow_TxtShellCommand")?.Text == "echo first");
+        Assert.HasCount(1, session.Sent);
+        await UntilAsync(() => menu.Items.Count == 0);
+        Invoke(button);
+        await UntilAsync(() => menu.Items.OfType<MenuFlyoutItem>().Any(item => AutomationProperties.GetAutomationId(item) == "ShellHistory_RestoreDraft" && item.IsEnabled),
+            () => $"Items: {menu.Items.Count}; draft: {runtime.Store.GetSnapshot().RecallDraft}; current button: {ReferenceEquals(button, Find<Button>(inline.Host, "BtnShellHistory"))}; menu attached: {ReferenceEquals(button.Flyout, menu)}");
+        var restore = (MenuFlyoutItem)menu.Items.First(item => AutomationProperties.GetAutomationId(item) == "ShellHistory_RestoreDraft");
+        ((IInvokeProvider)new MenuFlyoutItemAutomationPeer(restore).GetPattern(PatternInterface.Invoke)).Invoke();
+        await UntilAsync(() => Find<TextBox>(inline.Host, "TxtShellCommand")?.Text == "unfinished draft");
+        await UntilAsync(() => menu.Items.Count == 0);
+        Invoke(button);
+        await UntilAsync(() => menu.Items.Count > 0);
+        var clear = (MenuFlyoutItem)menu.Items.First(item => AutomationProperties.GetAutomationId(item) == "ShellHistory_Clear");
+        ((IInvokeProvider)new MenuFlyoutItemAutomationPeer(clear).GetPattern(PatternInterface.Invoke)).Invoke();
+        Assert.IsEmpty(runtime.Store.GetSnapshot().CommandHistory);
+        Assert.AreEqual("unfinished draft", runtime.Store.GetSnapshot().CommandText);
+        Assert.IsNotNull(Find<TextBlock>(inline.Host, "TxtShellHistoryPrivacy"));
+        await runtime.ShutdownAsync();
+    });
+
     [UITestMethod]
     public Task Render_TwoHosts_SharesImmediateInputBusyAndOutputWithWindowOnlyClose() => RunOnUIThreadAsync(async () =>
     {
