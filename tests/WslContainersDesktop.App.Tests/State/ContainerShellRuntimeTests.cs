@@ -9,6 +9,46 @@ namespace WslContainersDesktop_App_Tests.State;
 public sealed class ContainerShellRuntimeTests
 {
     [TestMethod]
+    public async Task History_TargetSwitchDuringSend_RecordsOnlyForCapturedContainer()
+    {
+        var first = new ExecSession { SendGate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var second = new ExecSession();
+        var service = new FakeContainerManagementService();
+        service.OpenExecSessionResults.Enqueue(first);
+        service.OpenExecSessionResults.Enqueue(second);
+        service.OpenExecSessionResults.Enqueue(new ExecSession());
+        var runtime = new ContainerShellRuntime(service);
+        await runtime.OpenAsync("a");
+        runtime.Store.Dispatch(new ContainerShellAction.InputChanged("echo only a"));
+        Task sending = runtime.SendAsync();
+        Task switching = runtime.OpenAsync("b");
+        Assert.AreEqual("b", runtime.Store.GetSnapshot().SelectedId);
+        first.SendGate.SetResult();
+        await Task.WhenAll(sending, switching);
+        Assert.IsEmpty(runtime.Store.GetSnapshot().CommandHistory);
+        await runtime.OpenAsync("a");
+        CollectionAssert.AreEqual(new[] { "echo only a" }, runtime.Store.GetSnapshot().CommandHistory.ToArray());
+        await runtime.ShutdownAsync();
+        Assert.IsEmpty(runtime.Store.GetSnapshot().Histories);
+    }
+
+    [TestMethod]
+    public async Task History_ClearWhileSending_DoesNotRepopulateOnLateSuccess()
+    {
+        var session = new ExecSession { SendGate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService { ExecSession = session });
+        await runtime.OpenAsync("a");
+        runtime.Store.Dispatch(new ContainerShellAction.InputChanged("clear before completion"));
+        Task sending = runtime.SendAsync();
+        runtime.Store.Dispatch(new ContainerShellAction.ClearHistory("a"));
+        session.SendGate.SetResult();
+        await sending;
+        Assert.IsEmpty(runtime.Store.GetSnapshot().CommandHistory);
+        Assert.AreEqual(string.Empty, runtime.Store.GetSnapshot().CommandText);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
     public async Task Open_LiveSameIdAndHide_ReusesReaderButDifferentIdClosesOldSession()
     {
         var first = new ExecSession();
@@ -64,7 +104,9 @@ public sealed class ContainerShellRuntimeTests
         await sending;
         Assert.IsFalse(runtime.Store.GetSnapshot().IsSending);
         Assert.AreEqual("next edit", runtime.Store.GetSnapshot().CommandText);
+        CollectionAssert.AreEqual(new[] { "  echo hi  " }, runtime.Store.GetSnapshot().CommandHistory.ToArray());
         await runtime.ShutdownAsync();
+        Assert.IsEmpty(runtime.Store.GetSnapshot().Histories);
     }
 
     [TestMethod]
@@ -78,12 +120,14 @@ public sealed class ContainerShellRuntimeTests
         Assert.AreEqual("send failed", runtime.Store.GetSnapshot().StatusMessage);
         Assert.IsTrue(runtime.Store.GetSnapshot().IsError);
         Assert.AreEqual("echo hi\r\n", runtime.Store.GetSnapshot().CommandText);
+        Assert.IsEmpty(runtime.Store.GetSnapshot().CommandHistory);
         session.SendException = null;
         await runtime.SendAsync();
         Assert.AreEqual(string.Empty, runtime.Store.GetSnapshot().CommandText);
         runtime.Store.Dispatch(new ContainerShellAction.InputChanged(" \r\n"));
         await runtime.SendAsync();
         Assert.HasCount(2, session.Sent);
+        CollectionAssert.AreEqual(new[] { "echo hi" }, runtime.Store.GetSnapshot().CommandHistory.ToArray());
         await runtime.ShutdownAsync();
     }
 

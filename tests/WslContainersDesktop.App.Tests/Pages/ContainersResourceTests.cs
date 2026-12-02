@@ -35,7 +35,7 @@ public sealed class ContainersResourceTests
         }
     }
 
-    private static string FindResourcesFile()
+    internal static string FindResourcesFile()
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
         while (directory is not null)

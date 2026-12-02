@@ -1,4 +1,6 @@
 using System.Collections.Specialized;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Xml.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -22,6 +24,242 @@ namespace WslContainersDesktop_App_Tests.Components;
 [DoNotParallelize]
 public sealed class ContainersComponentTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
+    [UITestMethod]
+    public Task Integration_ListBatchWithLogsAndShell_PreservesSharedEditorsKeyedSourceAndIndependentWork() => RunOnUIThreadAsync(async () =>
+    {
+        var exec = new FakeContainerExecSession { SendGate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var service = new FakeContainerManagementService
+        {
+            DefaultContainers = [Row(ContainerState.Running)],
+            StopAsyncGate = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            StopResult = Row(ContainerState.Stopped),
+            ExecSession = exec,
+        };
+        await using var sessions = new Sessions(service);
+        await sessions.List.RefreshAsync();
+        await sessions.Shell.OpenAsync("a");
+        sessions.Logs.Store.Dispatch(new ContainerLogsAction.Opening("a"));
+        sessions.Logs.Store.Dispatch(new ContainerLogsAction.Appended(["ERROR one", "ok"]));
+        using var fixture = sessions.Mount(confirmStop: _ => Task.FromResult(true));
+        await UntilAsync(() => Find<TextBox>(fixture.Host, "TxtLogSearch") is not null &&
+            Find<TextBox>(fixture.Host, "TxtShellCommand") is not null);
+        TextBox listSearch = Find<TextBox>(fixture.Host, "TxtContainerSearch")!;
+        TextBox logSearch = Find<TextBox>(fixture.Host, "TxtLogSearch")!;
+        TextBox command = Find<TextBox>(fixture.Host, "TxtShellCommand")!;
+        ListView table = Find<ListView>(fixture.Host, "LstContainers")!;
+        object source = table.ItemsSource;
+        listSearch.Text = "alpha";
+        logSearch.Text = "ERROR";
+        command.Text = "echo integrated";
+        sessions.List.Store.Dispatch(new ContainerListAction.SelectionChanged("a", true));
+        await UntilAsync(() => Find<Button>(fixture.Host, "BtnBulkStop") is { IsEnabled: true });
+        Invoke(Find<Button>(fixture.Host, "BtnBulkStop")!);
+        await UntilAsync(() => service.StopCalls.Count == 1 && sessions.List.Store.GetSnapshot().IsBulkRunning);
+        Invoke(Find<Button>(fixture.Host, "BtnSendShellCommand")!);
+        await UntilAsync(() => exec.Sent.Count == 1);
+        command.Text = "next draft";
+        sessions.Logs.Store.Dispatch(new ContainerLogsAction.Appended(["error two", "other"]));
+        string? copied = null;
+        await sessions.Logs.CopyVisibleAsync(text => copied = text);
+        Assert.AreEqual($"ERROR one{Environment.NewLine}error two", copied);
+        service.DefaultContainers = [service.StopResult];
+        service.StopAsyncGate.SetResult(service.StopResult);
+        exec.SendGate.SetResult();
+        await UntilAsync(() => !sessions.List.Store.GetSnapshot().IsBulkRunning &&
+            !sessions.Shell.Store.GetSnapshot().IsSending && Find<Button>(fixture.Host, "BtnStart_a") is { IsEnabled: true });
+        Assert.AreSame(source, table.ItemsSource);
+        Assert.AreEqual(ListViewSelectionMode.None, table.SelectionMode);
+        Assert.AreSame(listSearch, Find<TextBox>(fixture.Host, "TxtContainerSearch"));
+        Assert.AreSame(logSearch, Find<TextBox>(fixture.Host, "TxtLogSearch"));
+        Assert.AreSame(command, Find<TextBox>(fixture.Host, "TxtShellCommand"));
+        Assert.AreEqual("alpha", listSearch.Text);
+        Assert.AreEqual("ERROR", logSearch.Text);
+        Assert.AreEqual("next draft", command.Text);
+        CollectionAssert.AreEqual(new[] { "echo integrated" }, sessions.Shell.Store.GetSnapshot().CommandHistory.ToArray());
+        Assert.HasCount(1, exec.Sent);
+        fixture.Dispose();
+        logSearch.Text = "detached";
+        command.Text = "detached";
+        Assert.AreEqual("ERROR", sessions.Logs.Store.GetSnapshot().SearchText);
+        Assert.AreEqual("next draft", sessions.Shell.Store.GetSnapshot().CommandText);
+    });
+
+    [UITestMethod]
+    public Task Bulk_NarrowNativeLayout_KeepsCheckboxAndFixedActionsSeparated() => RunOnUIThreadAsync(async () =>
+    {
+        var service = new FakeContainerManagementService
+        {
+            DefaultContainers = [Row(ContainerState.Running) with { Name = new string('n', 160), Image = new string('i', 160) }],
+        };
+        await using var sessions = new Sessions(service);
+        Dictionary<string, string> resources = XDocument.Load(Pages.ContainersResourceTests.FindResourcesFile())
+            .Descendants("data").ToDictionary(entry => entry.Attribute("name")!.Value, entry => entry.Element("value")!.Value);
+        using var fixture = new PageFixture(sessions, key => resources[key]);
+        fixture.Resize(820, 720);
+        await UntilAsync(() => Find<Button>(fixture.Page, "BtnStop_a") is { ActualWidth: > 0 });
+        foreach (ElementTheme theme in new[] { ElementTheme.Light, ElementTheme.Dark })
+        {
+            fixture.Surface.RequestedTheme = theme;
+            fixture.Surface.Background = new SolidColorBrush(theme == ElementTheme.Light
+                ? global::Windows.UI.Color.FromArgb(255, 243, 243, 243)
+                : global::Windows.UI.Color.FromArgb(255, 32, 32, 32));
+            fixture.Page.UpdateLayout();
+            await Task.Delay(300);
+            CheckBox selection = Find<CheckBox>(fixture.Page, "ChkContainer_a")!;
+            Button stop = Find<Button>(fixture.Page, "BtnStop_a")!;
+            Button more = Find<Button>(fixture.Page, "BtnMoreActions_a")!;
+            double checkboxRight = selection.TransformToVisual(fixture.Page).TransformPoint(default).X + selection.ActualWidth;
+            TextBlock name = Descendants(fixture.Page).OfType<TextBlock>().Single(block => block.Text == new string('n', 160));
+            double nameLeft = name.TransformToVisual(fixture.Page).TransformPoint(default).X;
+            double stopLeft = stop.TransformToVisual(fixture.Page).TransformPoint(default).X;
+            double stopRight = stopLeft + stop.ActualWidth;
+            double moreLeft = more.TransformToVisual(fixture.Page).TransformPoint(default).X;
+            double moreRight = moreLeft + more.ActualWidth;
+            Assert.IsLessThanOrEqualTo(stopLeft, checkboxRight);
+            Assert.IsGreaterThanOrEqualTo(checkboxRight + 6, nameLeft, "The native checkbox focus outline must not overlap the name.");
+            Assert.IsLessThanOrEqualTo(moreLeft, stopRight);
+            Assert.IsLessThanOrEqualTo(fixture.Page.ActualWidth, moreRight);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(AutomationProperties.GetName(selection)));
+            Assert.IsTrue(selection.Focus(FocusState.Programmatic));
+            await CaptureAsync(fixture.Surface, $"containers-{theme}.png");
+        }
+    });
+
+    private async Task CaptureAsync(UIElement element, string name)
+    {
+        var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
+        await bitmap.RenderAsync(element);
+        Assert.IsGreaterThan(0, bitmap.PixelWidth);
+        var pixels = await bitmap.GetPixelsAsync();
+        string directory = Path.Combine(Path.GetTempPath(), $"hakonexa-containers-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, name);
+        await using (FileStream stream = File.Create(path))
+        {
+            var encoder = await global::Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(
+                global::Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, stream.AsRandomAccessStream());
+            encoder.SetPixelData(global::Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                global::Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied, (uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight,
+                96, 96, pixels.ToArray());
+            await encoder.FlushAsync();
+        }
+        TestContext.AddResultFile(path);
+    }
+
+    [UITestMethod]
+    public Task Bulk_DisposeDuringConfirmation_DiscardsLateApproval() => RunOnUIThreadAsync(async () =>
+    {
+        var service = new FakeContainerManagementService { DefaultContainers = [Row(ContainerState.Running)] };
+        await using var sessions = new Sessions(service);
+        await sessions.List.RefreshAsync();
+        sessions.List.Store.Dispatch(new ContainerListAction.SelectionChanged("a", true));
+        var confirmation = new TaskCompletionSource<bool>();
+        bool requested = false;
+        using var fixture = sessions.Mount(confirmStop: _ => { requested = true; return confirmation.Task; });
+        await UntilAsync(() => Find<Button>(fixture.Host, "BtnBulkStop") is { IsEnabled: true });
+        Invoke(Find<Button>(fixture.Host, "BtnBulkStop")!);
+        await UntilAsync(() => requested);
+        fixture.Dispose();
+        confirmation.SetResult(true);
+        await Task.Yield();
+        Assert.IsEmpty(service.StopCalls);
+        Assert.IsFalse(sessions.List.IsShuttingDown);
+    });
+
+    [UITestMethod]
+    public Task Page_BulkStopDialog_ShowsExactTargetsDefaultsToCancelAndRejectsLateFilterChange() => RunOnUIThreadAsync(async () =>
+    {
+        var service = new FakeContainerManagementService { DefaultContainers = [Row(ContainerState.Running)] };
+        await using var sessions = new Sessions(service);
+        using var fixture = new PageFixture(sessions);
+        await UntilAsync(() => Find<CheckBox>(fixture.Page, "ChkContainer_a") is not null);
+        sessions.List.Store.Dispatch(new ContainerListAction.SelectionChanged("a", true));
+        await UntilAsync(() => Find<Button>(fixture.Page, "BtnBulkStop") is { IsEnabled: true });
+        Invoke(Find<Button>(fixture.Page, "BtnBulkStop")!);
+        await UntilAsync(() => BulkDialog(fixture.Page) is not null);
+        ContentDialog dialog = BulkDialog(fixture.Page)!;
+        Assert.AreEqual(ContentDialogButton.Close, dialog.DefaultButton);
+        Assert.AreEqual("localized:ContainersBulkStopTitle", dialog.Title);
+        await UntilAsync(() => Descendants((DependencyObject)dialog.Content).OfType<TextBlock>()
+            .Any(text => text.Text.Contains("alpha (a)")));
+        Assert.IsTrue(Descendants((DependencyObject)dialog.Content).OfType<TextBlock>().Any(text => text.Text.Contains("alpha (a)")));
+        sessions.List.Store.Dispatch(new ContainerListAction.SearchChanged("missing"));
+        await PressDialogButtonAsync(dialog, "PrimaryButton");
+        await UntilAsync(() => sessions.List.Store.GetSnapshot().BulkResults.Length == 1);
+        Assert.IsEmpty(service.StopCalls);
+        Assert.AreEqual(ContainerBulkOutcome.Skipped, sessions.List.Store.GetSnapshot().BulkResults[0].Outcome);
+    });
+
+    private static ContentDialog? BulkDialog(ContainersScreenHost page) =>
+        VisualTreeHelper.GetOpenPopupsForXamlRoot(page.XamlRoot)
+            .Select(popup => Find<ContentDialog>(popup.Child, "BulkStopConfirmationDialog")).FirstOrDefault(dialog => dialog is not null);
+
+    [UITestMethod]
+    public Task Bulk_CheckboxesAndConfirmation_CancelThenStopOnlyExplicitTargets() => RunOnUIThreadAsync(async () =>
+    {
+        var service = new FakeContainerManagementService
+        {
+            DefaultContainers = [Row(ContainerState.Running)],
+            StopResult = Row(ContainerState.Stopped),
+        };
+        await using var sessions = new Sessions(service);
+        await sessions.List.RefreshAsync();
+        bool accept = false;
+        var confirmed = new List<string>();
+        using var fixture = sessions.Mount(confirmStop: request =>
+        {
+            confirmed.AddRange(request.Rows.Select(row => row.Id));
+            return Task.FromResult(accept);
+        });
+        await UntilAsync(() => Find<CheckBox>(fixture.Host, "ChkContainer_a") is not null);
+        CheckBox selection = Find<CheckBox>(fixture.Host, "ChkContainer_a")!;
+        Assert.IsTrue(selection.IsTabStop);
+        Assert.IsFalse(Find<Button>(fixture.Host, "BtnBulkStop")!.IsEnabled);
+        ((IToggleProvider)new CheckBoxAutomationPeer(selection).GetPattern(PatternInterface.Toggle)).Toggle();
+        await UntilAsync(() => Find<Button>(fixture.Host, "BtnBulkStop")!.IsEnabled);
+        Invoke(Find<Button>(fixture.Host, "BtnBulkStop")!);
+        await UntilAsync(() => confirmed.Count == 1);
+        Assert.IsEmpty(service.StopCalls);
+        accept = true;
+        Invoke(Find<Button>(fixture.Host, "BtnBulkStop")!);
+        await UntilAsync(() => service.StopCalls.Count == 1 && !sessions.List.Store.GetSnapshot().IsBulkRunning);
+        CollectionAssert.AreEqual(new[] { "a", "a" }, confirmed);
+        Assert.AreEqual("a", service.StopCalls.Single());
+        Assert.AreEqual(ContainerBulkOutcome.Succeeded, sessions.List.Store.GetSnapshot().BulkResults.Single().Outcome);
+        Assert.AreEqual(ListViewSelectionMode.None, Find<ListView>(fixture.Host, "LstContainers")!.SelectionMode);
+    });
+
+    [UITestMethod]
+    public Task Projection_NativeInputs_FilterRowsAndKeepSearchControl() => RunOnUIThreadAsync(async () =>
+    {
+        var service = new FakeContainerManagementService
+        {
+            DefaultContainers = [Row(ContainerState.Stopped), Row(ContainerState.Running) with { Id = "b", Name = "beta", Image = "other" }],
+        };
+        await using var sessions = new Sessions(service);
+        await sessions.List.RefreshAsync();
+        using var fixture = sessions.Mount();
+        await UntilAsync(() => Find<TextBox>(fixture.Host, "TxtContainerSearch") is not null);
+        TextBox search = Find<TextBox>(fixture.Host, "TxtContainerSearch")!;
+        ListView list = Find<ListView>(fixture.Host, "LstContainers")!;
+        search.Text = "OTHER";
+        await UntilAsync(() => list.Items.Count == 1 && Find<Button>(list, "BtnStop_b") is not null);
+        Assert.AreSame(search, Find<TextBox>(fixture.Host, "TxtContainerSearch"));
+        ComboBox filter = Find<ComboBox>(fixture.Host, "CmbContainerStateFilter")!;
+        filter.SelectedIndex = (int)ContainerStateFilter.Stopped;
+        await UntilAsync(() => list.Items.Count == 0);
+        Assert.AreEqual("localized:ContainersNoMatches", Find<TextBlock>(fixture.Host, "TxtContainerNoMatches")!.Text);
+        search.Text = "";
+        await UntilAsync(() => list.Items.Count == 1 && Find<Button>(list, "BtnStart_a") is not null);
+        filter.SelectedIndex = 0;
+        Find<ComboBox>(fixture.Host, "CmbContainerSort")!.SelectedIndex = (int)ContainerSortOrder.NameDescending;
+        await UntilAsync(() => list.Items.Count == 2 && sessions.List.Store.GetSnapshot().VisibleContainers[0].Id == "b");
+        Assert.AreEqual(ListViewSelectionMode.None, list.SelectionMode);
+        Assert.AreEqual(0, service.StartCalls.Count + service.StopCalls.Count);
+    });
+
     [UITestMethod]
     public Task Render_UnknownState_LeavesStateEmptyWithoutLookingUpEmptyResource() => RunOnUIThreadAsync(async () =>
     {
@@ -39,7 +277,7 @@ public sealed class ContainersComponentTests
             grid.ColumnDefinitions.Count == 7 && TableLayoutBehavior.GetRole(grid) == TableLayoutRole.Row));
         Grid cells = Descendants(fixture.Host).OfType<Grid>().Single(grid =>
             grid.ColumnDefinitions.Count == 7 && TableLayoutBehavior.GetRole(grid) == TableLayoutRole.Row);
-        Assert.AreEqual("", cells.Children.OfType<TextBlock>().ElementAt(2).Text);
+        Assert.AreEqual("", cells.Children.OfType<TextBlock>().Single(block => Grid.GetColumn(block) == 4).Text);
         Assert.AreEqual(0, emptyLookups);
     });
 
@@ -374,11 +612,11 @@ public sealed class ContainersComponentTests
         internal ContainerLogsRuntime Logs { get; } = new(service);
         internal ContainerShellRuntime Shell { get; } = new(service);
         internal ReactorComponentFixture Mount(Func<Container, Task<bool>>? confirm = null,
-            Func<string, string>? resource = null) =>
+            Func<string, string>? resource = null, Func<ContainerBulkRequest, Task<bool>>? confirmStop = null) =>
             new(new ContainersComponent(List, Details, Logs, Shell,
                 TableColumnLayoutCatalog.Create(TableLayoutPreset.Containers),
                 resource ?? (key => key == "BtnMoreActions.Content" ? "\u2026" : $"localized:{key}"),
-                confirm ?? (_ => Task.FromResult(false)), () => { }, () => { }));
+                confirm ?? (_ => Task.FromResult(false)), () => { }, () => { }, confirmStop));
         public async ValueTask DisposeAsync() =>
             await Task.WhenAll(List.ShutdownAsync(), Details.ShutdownAsync(), Logs.ShutdownAsync(), Shell.ShutdownAsync());
     }
@@ -388,15 +626,18 @@ public sealed class ContainersComponentTests
         private readonly ThemeResourceFixture _resources = new();
         private readonly Window _window;
         internal ContainersScreenHost Page { get; }
-        internal PageFixture(Sessions sessions)
+        internal Border Surface { get; } = new();
+        internal PageFixture(Sessions sessions, Func<string, string>? resource = null)
         {
             Page = new(sessions.List, sessions.Details, sessions.Logs, sessions.Shell,
                 TableColumnLayoutCatalog.Create(TableLayoutPreset.Containers),
-                key => key == "BtnMoreActions.Content" ? "\u2026" : $"localized:{key}", () => { }, () => { });
-            _window = new Window { Content = Page };
+                resource ?? (key => key == "BtnMoreActions.Content" ? "\u2026" : $"localized:{key}"), () => { }, () => { });
+            Surface.Child = Page;
+            _window = new Window { Content = Surface };
             _window.Activate();
             _window.AppWindow.Hide();
         }
+        internal void Resize(int width, int height) => _window.AppWindow.Resize(new(width, height));
         public void Dispose()
         {
             Page.Dispose();

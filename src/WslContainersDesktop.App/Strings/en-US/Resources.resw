@@ -664,4 +664,62 @@
   <data name="ShutdownErrorDialog_CloseButtonText" xml:space="preserve">
     <value>Close</value>
   </data>
+  <data name="ContainersSearchLabel" xml:space="preserve"><value>Search containers</value></data>
+  <data name="ContainersSearchPlaceholder" xml:space="preserve"><value>Name or image</value></data>
+  <data name="ContainersFilterLabel" xml:space="preserve"><value>State</value></data>
+  <data name="ContainersFilterAll" xml:space="preserve"><value>All states</value></data>
+  <data name="ContainersFilterRunning" xml:space="preserve"><value>Running</value></data>
+  <data name="ContainersFilterStopped" xml:space="preserve"><value>Stopped</value></data>
+  <data name="ContainersSortLabel" xml:space="preserve"><value>Sort by</value></data>
+  <data name="ContainersSortDefault" xml:space="preserve"><value>Default order</value></data>
+  <data name="ContainersSortNameAscending" xml:space="preserve"><value>Name (A–Z)</value></data>
+  <data name="ContainersSortNameDescending" xml:space="preserve"><value>Name (Z–A)</value></data>
+  <data name="ContainersSortImageAscending" xml:space="preserve"><value>Image (A–Z)</value></data>
+  <data name="ContainersSortNewestFirst" xml:space="preserve"><value>Newest first</value></data>
+  <data name="ContainersNoMatches" xml:space="preserve"><value>No containers match your search and state filter.</value></data>
+  <data name="ContainersSelectRow" xml:space="preserve"><value>Select {0} ({1})</value></data>
+  <data name="ContainersSelectedCount" xml:space="preserve"><value>Selected: {0}</value></data>
+  <data name="ContainersBulkStart" xml:space="preserve"><value>Start selected</value></data>
+  <data name="ContainersBulkStop" xml:space="preserve"><value>Stop selected</value></data>
+  <data name="ContainersClearSelection" xml:space="preserve"><value>Clear selection</value></data>
+  <data name="ContainersSelectionHint" xml:space="preserve"><value>Only eligible selected containers are affected. Changing search or state clears selection.</value></data>
+  <data name="ContainersBulkResults" xml:space="preserve"><value>Batch results</value></data>
+  <data name="ContainersBulkSucceeded" xml:space="preserve"><value>Succeeded</value></data>
+  <data name="ContainersBulkFailed" xml:space="preserve"><value>Failed</value></data>
+  <data name="ContainersBulkSkipped" xml:space="preserve"><value>Skipped (target changed or unavailable)</value></data>
+  <data name="ContainersBulkStopTitle" xml:space="preserve"><value>Stop selected containers?</value></data>
+  <data name="ContainersBulkStopMessage" xml:space="preserve"><value>The following containers will be stopped. Their running work may be interrupted.</value></data>
+  <data name="LogSearchHeader" xml:space="preserve">
+    <value>Filter logs (case-insensitive)</value>
+  </data>
+  <data name="LogSearchPlaceholder" xml:space="preserve">
+    <value>Find text in retained logs; clear to show all</value>
+  </data>
+  <data name="LogSearchNoMatches" xml:space="preserve">
+    <value>No matching log lines. Clear the filter to show all retained logs.</value>
+  </data>
+  <data name="LogCopyDisplayed" xml:space="preserve">
+    <value>Copy displayed logs</value>
+  </data>
+  <data name="LogCopySucceeded" xml:space="preserve">
+    <value>Displayed logs copied.</value>
+  </data>
+  <data name="LogCopyFailed" xml:space="preserve">
+    <value>Could not copy displayed logs.</value>
+  </data>
+  <data name="ShellHistoryButton" xml:space="preserve">
+    <value>Command history</value>
+  </data>
+  <data name="ShellHistoryEmpty" xml:space="preserve">
+    <value>No commands sent yet</value>
+  </data>
+  <data name="ShellHistoryRestoreDraft" xml:space="preserve">
+    <value>Restore draft before recall</value>
+  </data>
+  <data name="ShellHistoryClear" xml:space="preserve">
+    <value>Clear this container's history</value>
+  </data>
+  <data name="ShellHistoryPrivacy" xml:space="preserve">
+    <value>History may contain secrets. It stays in app memory until cleared or the app exits (50 commands per container, up to 20 containers). Clearing does not erase the command input, output, or the container shell's own history.</value>
+  </data>
 </root>

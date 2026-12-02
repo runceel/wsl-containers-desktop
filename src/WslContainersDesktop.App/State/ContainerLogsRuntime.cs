@@ -52,6 +52,31 @@ public sealed class ContainerLogsRuntime
     }
     /// <summary>Hides only the inline panel.</summary>
     public Task HideAsync() => ChangeAsync(() => Store.Dispatch(new ContainerLogsAction.VisibilityChanged(false)));
+    /// <summary>Changes only the shared display filter, without restarting the reader.</summary>
+    public Task SetSearchAsync(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return ChangeAsync(() => Store.Dispatch(new ContainerLogsAction.SearchChanged(text)));
+    }
+    /// <summary>Copies the visible snapshot on the UI thread through a host clipboard boundary.</summary>
+    public Task CopyVisibleAsync(Action<string> writeClipboard)
+    {
+        ArgumentNullException.ThrowIfNull(writeClipboard);
+        return ChangeAsync(() =>
+        {
+            ImmutableArray<ContainerOutputLine> lines = Store.GetSnapshot().VisibleLines;
+            if (lines.IsEmpty) return;
+            try
+            {
+                writeClipboard(string.Join(Environment.NewLine, lines.Select(line => line.Text)));
+                Store.Dispatch(new ContainerLogsAction.CopyCompleted(null));
+            }
+            catch (Exception error)
+            {
+                Store.Dispatch(new ContainerLogsAction.CopyCompleted(error.Message));
+            }
+        });
+    }
     /// <summary>Buffers incoming output without stopping the reader.</summary>
     public Task PauseAsync() => ChangeAsync(() => Store.Dispatch(new ContainerLogsAction.PauseChanged(true)));
     /// <summary>Displays retained paused output in order.</summary>

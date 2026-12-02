@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.VisualStudio.TestTools.UnitTesting.AppContainer;
 using WslContainersDesktop_App.Components;
+using WslContainersDesktop_App.Dispatching;
 using WslContainersDesktop_App.State;
 using WslContainersDesktop_App_Tests.Fakes;
 using WslContainersDesktop_App_Tests.Testing;
@@ -16,6 +17,63 @@ namespace WslContainersDesktop_App_Tests.Components;
 [DoNotParallelize]
 public sealed class ContainerLogsComponentTests
 {
+    [UITestMethod]
+    public Task Search_NativeEditDuringLiveRender_PublishesBeforeAnotherRenderCanRestoreOldText() => RunOnUIThreadAsync(async () =>
+    {
+        var dispatcher = new HoldingSearchDispatcher();
+        var runtime = new ContainerLogsRuntime(new FakeContainerManagementService(), dispatcher);
+        runtime.Store.Dispatch(new ContainerLogsAction.Opening("a"));
+        using var fixture = ReactorComponentFixture.Create<ContainerLogsComponent, ContainerLogsProps>(
+            new(runtime, key => key, runtime.CloseAsync, () => { }));
+        await UntilAsync(() => Find<TextBox>(fixture.Host, "TxtLogSearch") is not null);
+        TextBox search = Find<TextBox>(fixture.Host, "TxtLogSearch")!;
+        search.Text = "err";
+        Assert.AreEqual("err", runtime.Store.GetSnapshot().SearchText);
+        runtime.Store.Dispatch(new ContainerLogsAction.Appended(["live output"]));
+        await UntilAsync(() => Find<ListView>(fixture.Host, "LstLogs")?.Items.Count == 0);
+        Assert.AreEqual("err", search.Text);
+        dispatcher.Release();
+        await runtime.ShutdownAsync();
+    });
+
+    [UITestMethod]
+    public Task SearchAndCopy_TwoHosts_SharesFilterAndCopiesOnlyDisplayedSnapshotWithVisibleFailure() => RunOnUIThreadAsync(async () =>
+    {
+        var runtime = new ContainerLogsRuntime(new FakeContainerManagementService());
+        runtime.Store.Dispatch(new ContainerLogsAction.Opening("a"));
+        runtime.Store.Dispatch(new ContainerLogsAction.Appended(["ERROR one", "ok", "error two"]));
+        string? copied = null;
+        using var inline = ReactorComponentFixture.Create<ContainerLogsComponent, ContainerLogsProps>(
+            new(runtime, key => $"localized:{key}", runtime.CloseAsync, () => { }, text => copied = text));
+        using var popout = ReactorComponentFixture.Create<ContainerLogsComponent, ContainerLogsProps>(
+            new(runtime, key => $"localized:{key}", () => Task.CompletedTask,
+                WriteClipboard: _ => throw new InvalidOperationException("clipboard busy")));
+        await UntilAsync(() => Find<TextBox>(inline.Host, "TxtLogSearch") is not null);
+        TextBox search = Find<TextBox>(inline.Host, "TxtLogSearch")!;
+        Assert.AreEqual("localized:LogSearchHeader", search.Header);
+        Assert.AreEqual("localized:LogSearchHeader", AutomationProperties.GetName(search));
+        search.Text = "ERROR";
+        await UntilAsync(() => Find<ListView>(popout.Host, "LogsWindow_LstLogs")?.Items.Count == 2 &&
+            Find<TextBox>(popout.Host, "LogsWindow_TxtLogSearch")?.Text == "ERROR");
+        ListView list = Find<ListView>(inline.Host, "LstLogs")!;
+        Invoke(Find<Button>(inline.Host, "BtnCopyLogs")!);
+        await UntilAsync(() => copied is not null);
+        Assert.AreEqual($"ERROR one{Environment.NewLine}error two", copied);
+        Assert.AreEqual("localized:LogCopyDisplayed", Find<Button>(inline.Host, "BtnCopyLogs")!.Content);
+        Invoke(Find<Button>(popout.Host, "LogsWindow_BtnCopyLogs")!);
+        await UntilAsync(() => Find<InfoBar>(inline.Host, "InfoBarLogCopy")?.Severity == InfoBarSeverity.Error);
+        Assert.AreEqual("localized:LogCopyFailed clipboard busy", Find<InfoBar>(inline.Host, "InfoBarLogCopy")!.Message);
+        search.Text = "missing";
+        await UntilAsync(() => !Find<Button>(popout.Host, "LogsWindow_BtnCopyLogs")!.IsEnabled);
+        Assert.AreEqual("localized:LogSearchNoMatches", Find<TextBlock>(inline.Host, "TxtLogEmptyState")!.Text);
+        Assert.AreEqual(Visibility.Visible, Find<TextBlock>(inline.Host, "TxtLogEmptyState")!.Visibility);
+        search.Text = "";
+        await UntilAsync(() => list.Items.Count == 3);
+        Assert.AreSame(list, Find<ListView>(inline.Host, "LstLogs"));
+        Assert.HasCount(3, runtime.Store.GetSnapshot().Lines);
+        await runtime.ShutdownAsync();
+    });
+
     [UITestMethod]
     public Task Render_TwoHosts_SharesPauseOutputAndVisibilityWithoutClosingRuntimeOnPopoutClose() => RunOnUIThreadAsync(async () =>
     {
@@ -80,4 +138,14 @@ public sealed class ContainerLogsComponentTests
         Descendants(root).OfType<T>().FirstOrDefault(element => AutomationProperties.GetAutomationId(element) == id);
     private static void Invoke(Button button) =>
         ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+
+    private sealed class HoldingSearchDispatcher : IUiDispatcher
+    {
+        private readonly Queue<Action> _pending = new();
+        public void Invoke(Action action) => _pending.Enqueue(action);
+        public void Release()
+        {
+            while (_pending.TryDequeue(out Action? action)) action();
+        }
+    }
 }

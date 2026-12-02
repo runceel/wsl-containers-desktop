@@ -79,11 +79,10 @@ public sealed class VirtualizedTableComponent<TRow> : Component<VirtualizedTable
 
         Element header = Outer(Data(headers, TableLayoutRole.Header), Factories.HStack(4), Props.HeaderPadding)
             .Grid(row: 0, column: 0);
-        Element list = Factories.ListView(Props.Rows, Props.RowKey, RenderRow)
+        Element list = (Factories.ListView(Props.Rows, Props.RowKey, RenderRow) with { SelectionMode = ListViewSelectionMode.None })
             .AutomationId(Props.AutomationId).OnMount(element =>
             {
                 var native = (ListView)element;
-                native.SelectionMode = ListViewSelectionMode.None;
                 native.ItemContainerStyle = (Style)Application.Current.Resources["TableListViewItemStyle"];
             }).Grid(row: 1, column: 0);
         Element table = Factories.Grid(
