@@ -689,4 +689,22 @@
   <data name="ContainersBulkSkipped" xml:space="preserve"><value>Skipped (target changed or unavailable)</value></data>
   <data name="ContainersBulkStopTitle" xml:space="preserve"><value>Stop selected containers?</value></data>
   <data name="ContainersBulkStopMessage" xml:space="preserve"><value>The following containers will be stopped. Their running work may be interrupted.</value></data>
+  <data name="LogSearchHeader" xml:space="preserve">
+    <value>Filter logs (case-insensitive)</value>
+  </data>
+  <data name="LogSearchPlaceholder" xml:space="preserve">
+    <value>Find text in retained logs; clear to show all</value>
+  </data>
+  <data name="LogSearchNoMatches" xml:space="preserve">
+    <value>No matching log lines. Clear the filter to show all retained logs.</value>
+  </data>
+  <data name="LogCopyDisplayed" xml:space="preserve">
+    <value>Copy displayed logs</value>
+  </data>
+  <data name="LogCopySucceeded" xml:space="preserve">
+    <value>Displayed logs copied.</value>
+  </data>
+  <data name="LogCopyFailed" xml:space="preserve">
+    <value>Could not copy displayed logs.</value>
+  </data>
 </root>

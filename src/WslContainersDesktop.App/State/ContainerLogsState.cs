@@ -26,6 +26,15 @@ public sealed record ContainerLogsState
     public string? StatusMessage { get; init; }
     /// <summary>Gets whether no log lines are displayed.</summary>
     public bool IsEmpty => Lines.IsEmpty;
+    /// <summary>Gets the shared literal, case-insensitive display filter.</summary>
+    public string SearchText { get; init; } = "";
+    /// <summary>Gets retained lines matching the display filter.</summary>
+    public ImmutableArray<ContainerOutputLine> VisibleLines => string.IsNullOrEmpty(SearchText) ? Lines :
+        Lines.Where(line => line.Text.Contains(SearchText, StringComparison.OrdinalIgnoreCase)).ToImmutableArray();
+    /// <summary>Gets the most recent clipboard failure independently of reader status.</summary>
+    public string? CopyError { get; init; }
+    /// <summary>Gets whether a display snapshot was copied successfully.</summary>
+    public bool IsCopyConfirmed { get; init; }
 }
 
 /// <summary>Pure log presentation transitions.</summary>
@@ -43,6 +52,10 @@ public abstract record ContainerLogsAction
     public sealed record Cleared : ContainerLogsAction;
     /// <summary>Changes the visible reader status.</summary>
     public sealed record StatusChanged(string? Message, bool IsError = false) : ContainerLogsAction;
+    /// <summary>Changes the literal display filter without modifying retained output.</summary>
+    public sealed record SearchChanged(string Text) : ContainerLogsAction;
+    /// <summary>Publishes a clipboard result separately from reader status.</summary>
+    public sealed record CopyCompleted(string? Error) : ContainerLogsAction;
 }
 
 /// <summary>Maintains bounded output and stable per-line identities.</summary>
@@ -54,12 +67,15 @@ public static class ContainerLogsReducer
         ContainerLogsAction.Opening opening => state with
         {
             SelectedId = opening.Id, Lines = [], IsVisible = true, IsPaused = false, IsError = false, StatusMessage = null,
+            SearchText = "", CopyError = null, IsCopyConfirmed = false,
         },
         ContainerLogsAction.Appended appended when !appended.Lines.IsEmpty => Append(state, appended.Lines),
         ContainerLogsAction.VisibilityChanged visibility => state with { IsVisible = visibility.Visible },
         ContainerLogsAction.PauseChanged pause => state with { IsPaused = pause.Paused },
-        ContainerLogsAction.Cleared => state with { Lines = [] },
+        ContainerLogsAction.Cleared => state with { Lines = [], CopyError = null, IsCopyConfirmed = false },
         ContainerLogsAction.StatusChanged status => state with { StatusMessage = status.Message, IsError = status.IsError },
+        ContainerLogsAction.SearchChanged search => state with { SearchText = search.Text, CopyError = null, IsCopyConfirmed = false },
+        ContainerLogsAction.CopyCompleted copy => state with { CopyError = copy.Error, IsCopyConfirmed = copy.Error is null },
         _ => state,
     };
 

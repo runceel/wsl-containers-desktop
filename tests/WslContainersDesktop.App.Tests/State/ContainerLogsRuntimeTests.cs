@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Threading.Channels;
 using WslContainersDesktop.Domain;
 using WslContainersDesktop_App.State;
@@ -10,6 +11,108 @@ namespace WslContainersDesktop_App_Tests.State;
 [TestClass]
 public sealed class ContainerLogsRuntimeTests
 {
+    [TestMethod]
+    public async Task Search_LiteralCaseInsensitiveFilter_PreservesRetainedLinesAndIdentities()
+    {
+        var runtime = new ContainerLogsRuntime(Service(ContainerState.Stopped));
+        runtime.Store.Dispatch(new ContainerLogsAction.Appended(["ERROR [a]", "ok", "error [A]"]));
+        ContainerLogsState before = runtime.Store.GetSnapshot();
+        await runtime.SetSearchAsync("[a]");
+        ContainerLogsState filtered = runtime.Store.GetSnapshot();
+        CollectionAssert.AreEqual(new[] { "ERROR [a]", "error [A]" }, filtered.VisibleLines.Select(line => line.Text).ToArray());
+        Assert.AreSame(before.Lines[0], filtered.VisibleLines[0]);
+        Assert.AreEqual(before.Lines, filtered.Lines);
+        await runtime.SetSearchAsync("absent");
+        Assert.IsEmpty(runtime.Store.GetSnapshot().VisibleLines);
+        await runtime.SetSearchAsync("");
+        Assert.AreEqual(before.Lines, runtime.Store.GetSnapshot().VisibleLines);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task Copy_FilteredSnapshot_UsesVisibleOrderAndReportsFailureWithoutReplacingReaderError()
+    {
+        var runtime = new ContainerLogsRuntime(Service(ContainerState.Stopped));
+        runtime.Store.Dispatch(new ContainerLogsAction.Appended(["error one", "ok", "ERROR two"]));
+        runtime.Store.Dispatch(new ContainerLogsAction.StatusChanged("reader failed", true));
+        await runtime.SetSearchAsync("error");
+        string? copied = null;
+        await runtime.CopyVisibleAsync(text => copied = text);
+        Assert.AreEqual($"error one{Environment.NewLine}ERROR two", copied);
+        Assert.IsTrue(runtime.Store.GetSnapshot().IsCopyConfirmed);
+        await runtime.CopyVisibleAsync(_ => throw new InvalidOperationException("clipboard unavailable"));
+        Assert.AreEqual("clipboard unavailable", runtime.Store.GetSnapshot().CopyError);
+        Assert.IsFalse(runtime.Store.GetSnapshot().IsCopyConfirmed);
+        Assert.AreEqual("reader failed", runtime.Store.GetSnapshot().StatusMessage);
+        await runtime.SetSearchAsync("absent");
+        await runtime.CopyVisibleAsync(_ => Assert.Fail("Empty display must not overwrite clipboard."));
+        Assert.IsFalse(runtime.Store.GetSnapshot().IsCopyConfirmed);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task Search_PausedLiveClearAndEviction_DoesNotLoseHiddenLinesOrRestartReader()
+    {
+        var service = Service();
+        var runtime = new ContainerLogsRuntime(service, capacity: 3);
+        await runtime.OpenAsync("a");
+        await runtime.SetSearchAsync("error");
+        await service.FollowLogsChannel!.Writer.WriteAsync("hidden");
+        await WaitForAsync(runtime, state => state.Lines.LastOrDefault()?.Text == "hidden");
+        await runtime.PauseAsync();
+        await runtime.SetSearchAsync("snapshot");
+        Assert.AreEqual("snapshot", runtime.Store.GetSnapshot().VisibleLines.Single().Text);
+        await runtime.ClearAsync();
+        await runtime.ResumeAsync();
+        await service.FollowLogsChannel.Writer.WriteAsync("ERROR new");
+        await WaitForAsync(runtime, state => state.Lines.LastOrDefault()?.Text == "ERROR new");
+        Assert.IsEmpty(runtime.Store.GetSnapshot().VisibleLines);
+        await runtime.SetSearchAsync("");
+        CollectionAssert.AreEqual(new[] { "ERROR new" }, Text(runtime));
+        Assert.HasCount(1, service.FollowContainerLogsCalls);
+        Assert.AreEqual(0, service.FollowCancellationCount);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task Search_HiddenBurst_RetainsNewest5000LinesAndStableMatchIdentity()
+    {
+        var runtime = new ContainerLogsRuntime(Service(ContainerState.Stopped));
+        runtime.Store.Dispatch(new ContainerLogsAction.Appended(["error retained"]));
+        ContainerOutputLine match = runtime.Store.GetSnapshot().Lines[0];
+        await runtime.SetSearchAsync("ERROR");
+        runtime.Store.Dispatch(new ContainerLogsAction.Appended(
+            Enumerable.Range(1, 4999).Select(index => $"hidden {index}").ToImmutableArray()));
+        Assert.AreSame(match, runtime.Store.GetSnapshot().VisibleLines.Single());
+        runtime.Store.Dispatch(new ContainerLogsAction.Appended(["hidden 5000"]));
+        Assert.IsEmpty(runtime.Store.GetSnapshot().VisibleLines);
+        await runtime.SetSearchAsync("");
+        Assert.HasCount(5000, runtime.Store.GetSnapshot().VisibleLines);
+        Assert.AreEqual("hidden 1", runtime.Store.GetSnapshot().VisibleLines[0].Text);
+        Assert.AreEqual("hidden 5000", runtime.Store.GetSnapshot().VisibleLines[^1].Text);
+        await runtime.ShutdownAsync();
+    }
+
+    [TestMethod]
+    public async Task Search_DuringPausedSnapshot_DoesNotFilterBufferedOutputBeforeResume()
+    {
+        var gate = new TaskCompletionSource<IReadOnlyList<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var service = Service(ContainerState.Stopped);
+        service.GetContainerLogsResults.Enqueue(() => gate.Task);
+        var runtime = new ContainerLogsRuntime(service);
+        Task opening = runtime.OpenAsync("a");
+        await runtime.PauseAsync();
+        await runtime.SetSearchAsync("error");
+        gate.SetResult(["normal", "ERROR detail", "normal later"]);
+        await opening;
+        Assert.IsTrue(runtime.Store.GetSnapshot().IsEmpty);
+        await runtime.ResumeAsync();
+        Assert.AreEqual("ERROR detail", runtime.Store.GetSnapshot().VisibleLines.Single().Text);
+        await runtime.SetSearchAsync("");
+        CollectionAssert.AreEqual(new[] { "normal", "ERROR detail", "normal later" }, Text(runtime));
+        await runtime.ShutdownAsync();
+    }
+
     private static FakeContainerManagementService Service(ContainerState state = ContainerState.Running) => new()
     {
         DefaultContainers = [new("a", "alpha", "demo", state, DateTimeOffset.UnixEpoch)],
