@@ -9,7 +9,7 @@ namespace WslContainersDesktop.Infrastructure.Tests.Clients;
 public sealed class WslcCliContainerExecClientTests
 {
     [TestMethod]
-    public async Task OpenExecSessionAsync_CliArguments_AreContainerExecInteractiveNoTtyShell()
+    public async Task OpenExecSessionAsync_CliArguments_RequestContainerTtyAndTerminalEnvironment()
     {
         // Arrange
         var expected = new FakeContainerExecSession();
@@ -21,7 +21,8 @@ public sealed class WslcCliContainerExecClientTests
 
         // Assert
         Assert.AreSame(expected, session);
-        CollectionAssert.AreEqual(new[] { "container", "exec", "-i", "c1", "/bin/sh" }, runner.OpenInteractiveCalls[0].ToList());
+        CollectionAssert.AreEqual(new[] { "container", "exec", "-i", "-t", "-e", "TERM=xterm-256color", "c1", "/bin/sh" },
+            runner.OpenInteractiveCalls[0].ToList());
     }
 
     private sealed class FakeContainerExecSession : IContainerExecSession

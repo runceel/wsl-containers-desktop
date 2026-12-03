@@ -13,6 +13,7 @@ public sealed class WslcCliContainerExecClient(IWslcCliRunner cliRunner) : ICont
     /// <inheritdoc/>
     public Task<IContainerExecSession> OpenExecSessionAsync(string containerId, CancellationToken cancellationToken = default)
     {
-        return _executor.OpenInteractiveAsync(["container", "exec", "-i", containerId, "/bin/sh"], cancellationToken);
+        return _executor.OpenInteractiveAsync(
+            ["container", "exec", "-i", "-t", "-e", "TERM=xterm-256color", containerId, "/bin/sh"], cancellationToken);
     }
 }

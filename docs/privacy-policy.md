@@ -20,6 +20,12 @@ To provide its features, the App may read and display information that is alread
 
 This information is used only to present and manage your local WSL containers and related settings.
 
+The embedded shell terminal also processes command input and output locally using
+WebView2 with packaged offline assets and a private browser profile. The App does
+not save terminal contents or command history. Commands you run may access external
+services, and the shell may save its own history inside the container. Clipboard
+copy is user-initiated; pasting into the terminal requires confirmation.
+
 ## Information sharing
 
 We do not sell, rent, or share personal information with third parties.

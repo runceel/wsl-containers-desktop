@@ -12,6 +12,6 @@ public sealed class WslcProcessFactory : IWslcProcessFactory
 
     public IWslcInteractiveProcess CreateInteractive(string executablePath, IReadOnlyList<string> arguments)
     {
-        return new WslcInteractiveProcess(executablePath, arguments);
+        return new ConPtyProcess(executablePath, arguments);
     }
 }

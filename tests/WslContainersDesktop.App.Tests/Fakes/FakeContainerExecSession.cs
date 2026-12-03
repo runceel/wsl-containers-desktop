@@ -4,7 +4,7 @@ using WslContainersDesktop.Application.Ports;
 
 namespace WslContainersDesktop_App_Tests.Fakes;
 
-internal sealed class FakeContainerExecSession : IContainerExecSession
+internal sealed class FakeContainerExecSession : IContainerTerminalSession
 {
     public Channel<string> Output { get; } = Channel.CreateUnbounded<string>();
     public IAsyncEnumerable<string>? OutputOverride { get; init; }
@@ -34,4 +34,7 @@ internal sealed class FakeContainerExecSession : IContainerExecSession
         Output.Writer.TryComplete();
         return CloseException is null ? Task.CompletedTask : Task.FromException(CloseException);
     }
+    public Task WriteInputAsync(string input, CancellationToken cancellationToken = default) =>
+        SendCommandAsync(input, cancellationToken);
+    public Task ResizeAsync(int columns, int rows, CancellationToken cancellationToken = default) => Task.CompletedTask;
 }

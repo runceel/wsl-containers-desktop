@@ -304,7 +304,21 @@ public sealed class WslcCliRunnerTests
         }
     }
 
-    private sealed class FakeWslcInteractiveProcess(IReadOnlyList<string>? outputChunks = null, int exitCode = 0) : IWslcInteractiveProcess
+    [TestMethod]
+    public async Task OpenInteractiveAsync_StartAndCleanupFail_PreservesStartupFailureAndDisposes()
+    {
+        var startup = new InvalidOperationException("start failed");
+        var process = new FakeWslcInteractiveProcess(startFailure: startup, killFailure: new IOException("kill failed"));
+        var runner = new WslcCliRunner(new FakeWslcProcessFactory(new FakeWslcProcess(), process));
+
+        AggregateException error = await Assert.ThrowsExactlyAsync<AggregateException>(() => runner.OpenInteractiveAsync([]));
+
+        Assert.AreSame(startup, error.InnerExceptions[0]);
+        Assert.IsTrue(process.DisposeCalled);
+    }
+
+    private sealed class FakeWslcInteractiveProcess(IReadOnlyList<string>? outputChunks = null, int exitCode = 0,
+        Exception? startFailure = null, Exception? killFailure = null) : IWslcInteractiveProcess
     {
         public bool StartCalled { get; private set; }
 
@@ -323,6 +337,7 @@ public sealed class WslcCliRunnerTests
         public Task StartAsync(CancellationToken cancellationToken)
         {
             StartCalled = true;
+            if (startFailure is not null) throw startFailure;
             return Task.CompletedTask;
         }
 
@@ -352,6 +367,7 @@ public sealed class WslcCliRunnerTests
         public void Kill()
         {
             KillCalled = true;
+            if (killFailure is not null) throw killFailure;
             HasExited = true;
         }
 

@@ -84,7 +84,9 @@ public partial class App : Application
         services.AddSingleton<ContainerListRuntime>();
         services.AddSingleton<ContainerDetailsRuntime>();
         services.AddSingleton<ContainerLogsRuntime>();
-        services.AddSingleton<ContainerShellRuntime>();
+        services.AddSingleton(provider => new ContainerShellRuntime(
+            provider.GetRequiredService<IContainerManagementService>(),
+            provider.GetRequiredService<IUiDispatcher>(), terminalMode: true));
         services.AddSingleton<ImagesRuntime>();
         services.AddSingleton<VolumesRuntime>();
         services.AddSingleton<NetworksRuntime>();

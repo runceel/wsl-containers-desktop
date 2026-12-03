@@ -33,6 +33,28 @@ The managed platform, WSL Containers, is still in Public Preview, so runtime beh
 APIs may change. See [`docs/reference/wsl-containers-platform.md`](docs/reference/wsl-containers-platform.md)
 for the current platform notes and primary references.
 
+## Container terminal
+
+Shell uses the existing `wslc` backend with a real container TTY (`exec -it`),
+ConPTY, and a locally bundled xterm.js renderer. It requires the **Microsoft Edge
+WebView2 Evergreen Runtime**; a missing runtime is reported rather than silently
+falling back to the old line-input interface. No CDN or Node.js runtime is needed.
+After a renderer/runtime failure, resolve the reported error and restart Hakonexa
+before reconnecting; the failed renderer cannot silently continue the exec.
+
+Type directly into the terminal. The container shell handles arrows, Tab, and
+history; Ctrl+C interrupts and Ctrl+D sends EOF. Ctrl+Shift+C copies the selection,
+Ctrl+Shift+V requests a confirmed paste, and Ctrl+Shift+Escape leaves the terminal.
+Inline and popout share one terminal, not separate shells. Closing the popout keeps
+the exec alive; **Close shell** disconnects it. Hakonexa does not record command
+history, but the shell may save it inside the container.
+
+The pinned xterm.js/fit addon and their MIT notices are committed under
+`src\WslContainersDesktop.App\Terminal\vendor` and included in MSIX. Normal .NET
+builds use these offline files. To refresh after reviewing dependency changes, run
+`npm ci --ignore-scripts` then `node vendor.mjs` in
+`src\WslContainersDesktop.App\Terminal`; commit the lockfile, assets, and notices together.
+
 ## Architecture
 
 The repository follows a clean architecture-oriented four-layer structure:

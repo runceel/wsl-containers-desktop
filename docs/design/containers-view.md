@@ -13,7 +13,7 @@ immutable session snapshotとpure reducer、非同期操作を所有するruntim
 | 一覧 | authoritative行と検索・状態filter・表示順のprojection、可視ID選択、単一batchと個別結果、ID単位のbusy、取得と起動・停止・再起動・削除 |
 | 詳細 | 選択中の詳細snapshot、表示、取得と選択世代 |
 | ログ | 選択、表示・pause・error、bounded出力、snapshot取得とlive reader |
-| シェル | 選択、共有入力・出力・busy・接続状態、exec・送信・reader |
+| シェル | 選択・busy・接続状態、exec・raw入力・resize・順序付き出力reader |
 
 Page、Dashboardからの導線、popoutは同じsessionを共有する。
 Reactor hostとnative controlをsessionに含めず、行のrecycleや画面の再生成に
@@ -68,17 +68,23 @@ clipboardのWinUI/WinRT処理はComponent側のhost境界に置き、runtimeへ�
 
 シェルは同一対象のlive execを再利用し、対象変更では旧readerと接続の終了を待つ。
 共有の詳細で対象が停止中と分かっている場合はexecを開始・再利用しない。
-入力はWindowではなくsessionに属し、送信中の新しい編集を古い送信完了で消さない。
 古い接続・reader・送信の結果を新しい選択へ混入させず、失敗と通常の切断を区別する。
 
-通常のEnterはキー解放時に既存の送信境界へ渡す。native compositionの開始・終了で
-送信を無効化し、変換確定に使ったEnterを送信へ転用しない。時間差の推測に依存せず、
-上下キー・caret・IMEの標準操作を維持する。native editorのイベント購読はhostが解放する。
-配送に成功したコマンドだけを、コンテナーID別に各50件・最大20対象のLRUとして
-プロセス内メモリへ保持し、inline/popoutで共有する。永続化・ログ・テレメトリへ出力しない。
-履歴は秘密情報を含み得ると案内し、明示的なrecall・recall前のdraft復元・対象履歴のclearを提供する。
-hide/closeでは履歴を保持し、terminal shutdownで全履歴を消去する。
-clear前に始まった送信が遅れて成功しても、消去済み履歴を再生成しない。
+Shellの操作面はWebView2上の単一xterm.jsであり、Applicationの端末ポートを通じて
+raw入力と文字単位resizeを送る。line editing、矢印キー、Tab、制御キーと履歴は
+コンテナー側TTY/shellへ委ね、行終端追加やアプリ独自履歴への記録を行わない。
+アプリの非保存とshell自身のコンテナー内履歴保存を区別して案内する。
+出力は上限付きで順序を保ち、parserの受理まで次の配送を待つ。ログのDropOldestを流用しない。
+非表示・低速なrendererはbackpressureを発生させ得るが、VTの一部を捨てて追いつかない。
+
+native host ownerはruntimeごとに一つのWebView2とそのparser・画面bufferを保持する。
+Reactorはopaqueな表示slotだけを所有し、inline/popoutやroute再表示で同じviewを移動する。
+二つの独立エミュレーターを同一execへ接続せず、表示slot解放でexecと端末を破棄しない。
+WebView2はprivate profileとローカル同梱assetsを使う。端末内容をHTMLとして評価せず、
+navigation、出力によるclipboard操作や外部link起動を許可しない。貼付けはnative確認後、
+同じ接続世代に限って実行する。renderer起動・通信の失敗を接続成功として扱わない。
+renderer異常時はexecを終了し、修復とアプリ再起動まで新規接続を成功扱いしない。
+判断は[ADR-0025](../adr/0025-embed-single-persistent-pty-terminal.md)を参照。
 
 ## hostと終了の境界
 
