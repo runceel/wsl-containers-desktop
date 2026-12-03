@@ -187,10 +187,11 @@ flowchart TB
   画面host、Dashboardの導線、popoutは同じruntimeとimmutable sessionを共有し、
   画面の再生成やrowのrecycleで非同期操作の所有を変えない
   （[ADR-0023](../adr/0023-adopt-reactor-with-virtualized-winui-tables.md)）。
-- Shellのnative host ownerは単一WebView2/xterm.jsを保持し、inline/popout間で同じviewを移動する。
+- Shellのnative host ownerは単一WebView2 controller/xterm.jsを保持し、inline/popout間でnative親を更新する。
+  XAMLのfocus入口はWindowごとに所有し、表示slotのclipとpopupにnative面を追従させる。
   表示mountからexecとVT parserの寿命を分離し、parser受理待ちの上限付き出力を欠落なく配送する。
   同梱assetsだけを信頼し、端末出力にnavigationやclipboard権限を与えない
-  （[ADR-0025](../adr/0025-embed-single-persistent-pty-terminal.md)）。
+  （[ADR-0026](../adr/0026-own-terminal-controller-window-parent.md)）。
 - 通常の全Window終了はApplication寿命のownerが管理し、最後のnative Windowを閉じる前に
   UIを解放して全runtimeの終了を待機する。終了失敗の通知とackもWindow寿命内で行う。
 - イメージ一覧のimmutable shared state・runtime ownerとnative dialogの境界は [`docs/design/images-view.md`](images-view.md) を参照。

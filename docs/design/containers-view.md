@@ -77,14 +77,17 @@ raw入力と文字単位resizeを送る。line editing、矢印キー、Tab、�
 出力は上限付きで順序を保ち、parserの受理まで次の配送を待つ。ログのDropOldestを流用しない。
 非表示・低速なrendererはbackpressureを発生させ得るが、VTの一部を捨てて追いつかない。
 
-native host ownerはruntimeごとに一つのWebView2とそのparser・画面bufferを保持する。
-Reactorはopaqueな表示slotだけを所有し、inline/popoutやroute再表示で同じviewを移動する。
+native host ownerはruntimeごとに一つのWebView2 controller/browserとparser・画面bufferを保持する。
+Reactorはopaqueな表示slotだけを所有し、inline/popoutやroute再表示で同じbrowserのnative親を更新する。
+focus入口はWindowごとのXAML slotに属し、keyboard退出先は現在のXamlRoot内に限定する。
+browser領域とclipをslotへ一致させ、XAML popupや確認dialog中はnative面を隠す。
+表示Window終了前にbrowserを非入力・非activeな退避先へ切り離し、最終解放はUI threadで行う。
 二つの独立エミュレーターを同一execへ接続せず、表示slot解放でexecと端末を破棄しない。
 WebView2はprivate profileとローカル同梱assetsを使う。端末内容をHTMLとして評価せず、
 navigation、出力によるclipboard操作や外部link起動を許可しない。貼付けはnative確認後、
 同じ接続世代に限って実行する。renderer起動・通信の失敗を接続成功として扱わない。
 renderer異常時はexecを終了し、修復とアプリ再起動まで新規接続を成功扱いしない。
-判断は[ADR-0025](../adr/0025-embed-single-persistent-pty-terminal.md)を参照。
+判断は[ADR-0026](../adr/0026-own-terminal-controller-window-parent.md)を参照。
 
 ## hostと終了の境界
 
