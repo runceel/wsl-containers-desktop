@@ -91,7 +91,14 @@ public sealed class ContainerShellComponent : Component<ContainerShellProps>
                         terminalButton.Grid(row: 0, column: 1), actions.Grid(row: 0, column: 2))
                         .Set(grid => grid.ColumnSpacing = 8),
                     error).Grid(row: 0, column: 0),
-                Component<ContainerOutputListComponent, ContainerOutputListProps>(new(state.Output, $"{prefix}LstShellOutput"))
+                Component<ContainerOutputListComponent, ContainerOutputListProps>(new(state.Output, $"{prefix}LstShellOutput",
+                    FormatLine: line => line.Kind switch
+                    {
+                        ContainerOutputKind.Command => $"> {line.Text}",
+                        ContainerOutputKind.CommandSending => string.Format(resource("ShellCommandSending"), line.Text),
+                        ContainerOutputKind.CommandFailed => string.Format(resource("ShellCommandSendFailed"), line.Text),
+                        _ => line.Text,
+                    }))
                     .Grid(row: 1, column: 0),
                 Grid(columns: [GridSize.Star(), GridSize.Auto], rows: [GridSize.Auto],
                     new TextBoxElement { Header = resource("TxtShellCommand.Header") }

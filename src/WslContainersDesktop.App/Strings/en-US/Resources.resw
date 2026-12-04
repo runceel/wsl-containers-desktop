@@ -727,8 +727,10 @@
     <value>Clear this container's history</value>
   </data>
   <data name="ShellHistoryPrivacy" xml:space="preserve">
-    <value>History may contain secrets. It stays in app memory until cleared or the app exits (50 commands per container, up to 20 containers). Clearing does not erase the command input, output, or the container shell's own history.</value>
+    <value>History and output may contain secrets. Sent commands also appear in the bounded output, in app memory only, until this connection ends. History stays in app memory until cleared or the app exits (50 commands per container, up to 20 containers). Clearing history does not erase the command input, output, or the container shell's own history.</value>
   </data>
+  <data name="ShellCommandSending" xml:space="preserve"><value>Sending &gt; {0}</value></data>
+  <data name="ShellCommandSendFailed" xml:space="preserve"><value>Send failed &gt; {0}</value></data>
   <data name="TerminalAccessibleName" xml:space="preserve"><value>Interactive container shell terminal</value></data>
   <data name="TerminalUnavailable" xml:space="preserve"><value>Terminal unavailable. WebView2 Runtime is required; resolve the error and restart Hakonexa to reconnect.</value></data>
   <data name="TerminalWindowDescription" xml:space="preserve"><value>Use the dedicated terminal window to interact with this shell. Hiding and reopening it preserves the connection and terminal state.</value></data>

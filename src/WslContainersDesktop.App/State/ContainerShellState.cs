@@ -55,6 +55,12 @@ public abstract record ContainerShellAction
     public sealed record StatusChanged(bool Connected, string Message, bool IsError = false) : ContainerShellAction;
     /// <summary>Appends retained output chunks.</summary>
     public sealed record Appended(ImmutableArray<string> Chunks) : ContainerShellAction;
+    /// <summary>Reserves a transcript position before invoking the command writer.</summary>
+    public sealed record CommandEchoStarted(string Command) : ContainerShellAction;
+    /// <summary>Updates delivery status without moving or resurrecting the transcript entry.</summary>
+    public sealed record CommandEchoFinished(long Sequence, bool Succeeded) : ContainerShellAction;
+    /// <summary>Removes command text from the transcript when its exec lifetime ends.</summary>
+    public sealed record CommandEchoesCleared : ContainerShellAction;
     /// <summary>Updates the shared command editor.</summary>
     public sealed record InputChanged(string Text) : ContainerShellAction;
     /// <summary>Changes inline visibility without disconnecting the session.</summary>
@@ -104,6 +110,23 @@ public static class ContainerShellReducer
             IsVisible = true, StatusMessage = rejected.Message, IsError = true, ErrorRevision = state.ErrorRevision + 1,
         },
         ContainerShellAction.InputChanged input => state with { CommandText = input.Text },
+        ContainerShellAction.CommandEchoStarted echo => state with
+        {
+            Output = state.Output.Append(new ContainerOutputLine(state.NextSequence, echo.Command, ContainerOutputKind.CommandSending))
+                .TakeLast(state.Capacity).ToImmutableArray(),
+            NextSequence = state.NextSequence + 1,
+        },
+        ContainerShellAction.CommandEchoFinished echo when state.Output.Any(line =>
+            line.Sequence == echo.Sequence && line.Kind == ContainerOutputKind.CommandSending) => state with
+        {
+            Output = state.Output.Select(line => line.Sequence == echo.Sequence
+                ? line with { Kind = echo.Succeeded ? ContainerOutputKind.Command : ContainerOutputKind.CommandFailed }
+                : line).ToImmutableArray(),
+        },
+        ContainerShellAction.CommandEchoesCleared when state.Output.Any(line => line.Kind != ContainerOutputKind.Standard) => state with
+        {
+            Output = state.Output.Where(line => line.Kind == ContainerOutputKind.Standard).ToImmutableArray(),
+        },
         ContainerShellAction.CommandSent sent when sent.HistoryRevision == state.HistoryRevision &&
             !string.IsNullOrWhiteSpace(sent.Command) => state with
         {

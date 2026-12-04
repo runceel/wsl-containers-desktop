@@ -41,6 +41,14 @@ output; **Terminal ↗** stays in the header and opens an independent terminal w
 for that target. The **…** header menu contains command history, **Disconnect**,
 connection/privacy information, and **Hide panel (keep connection)**.
 The simple shell retains its Enter handling and process-only command history.
+Sent commands appear as semibold `> command` rows in the bounded output, before
+output caused by that send, even when the command produces no output. Pending
+and failed sends are labeled explicitly. These rows record delivery, not completion,
+exit status, or a working-directory prompt; a streaming shell does not provide
+per-command result boundaries. They may contain secrets and are kept only in app
+memory for the current exec connection, independently of history. Hiding/reopening
+the panel keeps them; disconnect, exec exit, or a new connection removes them.
+Clearing command history does not clear the output.
 Details and Logs use a separate, bounded expandable area while Shell is visible;
 at small heights they yield to the editor. Hide Shell to give those panels the full area.
 The two modes do **not** share working directory, environment variables, or running

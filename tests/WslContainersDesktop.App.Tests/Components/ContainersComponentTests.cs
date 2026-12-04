@@ -28,6 +28,49 @@ public sealed class ContainersComponentTests
     public TestContext TestContext { get; set; } = null!;
 
     [UITestMethod]
+    public Task Page_CommandTranscript_DistinguishesPendingDeliveredAndFailedCommandsFromOutput() => RunOnUIThreadAsync(async () =>
+    {
+        var port = new FakeContainerExecSession { SendGate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var service = new FakeContainerManagementService
+        {
+            DefaultContainers = [Row(ContainerState.Running)], ExecSession = port,
+        };
+        await using var sessions = new Sessions(service);
+        await sessions.Shell.OpenAsync("a");
+        Dictionary<string, string> resources = XDocument.Load(Pages.ContainersResourceTests.FindResourcesFile())
+            .Descendants("data").ToDictionary(entry => entry.Attribute("name")!.Value, entry => entry.Element("value")!.Value);
+        using var fixture = new PageFixture(sessions, key => resources[key], showWithoutActivation: true);
+        await UntilAsync(() => fixture.Surface.XamlRoot is not null &&
+            Find<TextBox>(fixture.Page, "TxtShellCommand") is { ActualHeight: > 0 });
+        fixture.ResizeDips(960, 720);
+        fixture.Surface.RequestedTheme = ElementTheme.Light;
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.InputChanged("pwd"));
+        Task sending = sessions.Shell.SendAsync();
+        try
+        {
+            await UntilAsync(() => Descendants(fixture.Page).OfType<TextBlock>().Any(text => text.Text == "Sending > pwd"));
+            port.SendGate.SetResult();
+            await sending;
+            await port.Output.Writer.WriteAsync("/home/app");
+            await UntilAsync(() => Descendants(fixture.Page).OfType<TextBlock>().Any(text => text.Text == "/home/app"));
+            TextBlock sent = Descendants(fixture.Page).OfType<TextBlock>().Single(text => text.Text == "> pwd");
+            TextBlock output = Descendants(fixture.Page).OfType<TextBlock>().Single(text => text.Text == "/home/app");
+            Assert.AreEqual(Microsoft.UI.Text.FontWeights.SemiBold, sent.FontWeight);
+            Assert.AreEqual(Microsoft.UI.Text.FontWeights.Normal, output.FontWeight);
+            Assert.AreEqual(string.Empty, Find<TextBox>(fixture.Page, "TxtShellCommand")!.Text);
+            port.SendException = new IOException("write failed");
+            sessions.Shell.Store.Dispatch(new ContainerShellAction.InputChanged("retry me"));
+            await sessions.Shell.SendAsync();
+            await UntilAsync(() => Descendants(fixture.Page).OfType<TextBlock>().Any(text => text.Text == "Send failed > retry me"));
+            Assert.IsFalse(Descendants(fixture.Page).OfType<TextBlock>().Any(text => text.Text == "> retry me"));
+            Assert.AreEqual("retry me", Find<TextBox>(fixture.Page, "TxtShellCommand")!.Text);
+            if (Environment.GetEnvironmentVariable("HAKONEXA_LAYOUT_EVIDENCE_DIRECTORY") is string directory)
+                await fixture.CaptureAsync(System.IO.Path.Combine(directory, "shell-command-transcript.png"));
+        }
+        finally { port.SendGate.TrySetResult(); await sending; }
+    });
+
+    [UITestMethod]
     public Task Page_ShellWithOtherPanelsAndLongError_KeepsEditorAndTerminalInsideViewport() => RunOnUIThreadAsync(async () =>
     {
         var service = new FakeContainerManagementService

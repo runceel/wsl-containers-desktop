@@ -2,8 +2,21 @@ using System.Collections.Immutable;
 
 namespace WslContainersDesktop_App.State;
 
+/// <summary>Distinguishes shell send attempts from ordinary output without interpreting its contents.</summary>
+public enum ContainerOutputKind
+{
+    /// <summary>Output received from the backend.</summary>
+    Standard,
+    /// <summary>A command whose delivery is still pending.</summary>
+    CommandSending,
+    /// <summary>A command delivered to the shell, without implying completion.</summary>
+    Command,
+    /// <summary>A command whose delivery failed or was canceled.</summary>
+    CommandFailed,
+}
+
 /// <summary>One output item whose identity survives eviction and repeated text.</summary>
-public sealed record ContainerOutputLine(long Sequence, string Text);
+public sealed record ContainerOutputLine(long Sequence, string Text, ContainerOutputKind Kind = ContainerOutputKind.Standard);
 
 /// <summary>Shared immutable log presentation, independent of inline and popout hosts.</summary>
 public sealed record ContainerLogsState

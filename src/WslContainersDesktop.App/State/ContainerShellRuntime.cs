@@ -309,6 +309,7 @@ public sealed class ContainerShellRuntime
         ExecOwner? owner = null;
         string submitted = string.Empty;
         long historyRevision = 0;
+        long echoSequence = 0;
         var joined = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool succeeded = false;
         try
@@ -319,7 +320,7 @@ public sealed class ContainerShellRuntime
                 await OnUiAsync(() =>
                 {
                     ExecOwner? current = _current;
-                    if (current is null || current.Port.IsClosed || !IsCurrent(current))
+                    if (current is null || current.Port.IsClosed || current.ReaderTask is { IsCompleted: true } || !IsCurrent(current))
                     {
                         Store.Dispatch(new ContainerShellAction.StatusChanged(false, Disconnected, true));
                         return;
@@ -331,6 +332,11 @@ public sealed class ContainerShellRuntime
                     owner.SendJoined = joined.Task;
                     owner.IsSending = true;
                     Store.Dispatch(new ContainerShellAction.SendStarted());
+                    if (!TerminalMode)
+                    {
+                        echoSequence = Store.GetSnapshot().NextSequence;
+                        Store.Dispatch(new ContainerShellAction.CommandEchoStarted(submitted.TrimEnd('\r', '\n')));
+                    }
                 }, token).ConfigureAwait(false);
             }
             finally { _switchGate.Release(); }
@@ -362,6 +368,8 @@ public sealed class ContainerShellRuntime
                     await OnUiAsync(() =>
                     {
                         owner.IsSending = false;
+                        if (!TerminalMode && IsSelectedOwner(owner))
+                            Store.Dispatch(new ContainerShellAction.CommandEchoFinished(echoSequence, succeeded));
                         if (succeeded)
                             Store.Dispatch(new ContainerShellAction.CommandSent(owner.Id, submitted.TrimEnd('\r', '\n'), historyRevision));
                         if (IsSelectedOwner(owner)) Store.Dispatch(new ContainerShellAction.SendFinished(succeeded ? submitted : null));
@@ -402,7 +410,11 @@ public sealed class ContainerShellRuntime
             await Task.WhenAll(reader, delivery).ConfigureAwait(false);
             await OnUiAsync(() =>
             {
-                if (IsCurrent(owner)) Store.Dispatch(new ContainerShellAction.StatusChanged(false, Disconnected));
+                if (IsCurrent(owner))
+                {
+                    Store.Dispatch(new ContainerShellAction.CommandEchoesCleared());
+                    Store.Dispatch(new ContainerShellAction.StatusChanged(false, Disconnected));
+                }
             }, token).ConfigureAwait(false);
         }
 
@@ -415,7 +427,11 @@ public sealed class ContainerShellRuntime
             if (token.IsCancellationRequested) throw;
             await OnUiAsync(() =>
             {
-                if (IsSelectedOwner(owner)) Store.Dispatch(new ContainerShellAction.StatusChanged(false, error.Message, true));
+                if (IsSelectedOwner(owner))
+                {
+                    Store.Dispatch(new ContainerShellAction.CommandEchoesCleared());
+                    Store.Dispatch(new ContainerShellAction.StatusChanged(false, error.Message, true));
+                }
             }, token).ConfigureAwait(false);
         }
         finally { lock (_queueGate) { owner.Pending = null; } }
@@ -471,7 +487,13 @@ public sealed class ContainerShellRuntime
     private async Task StopCurrentAsync(CancellationToken token)
     {
         ExecOwner? previous = null;
-        await OnUiAsync(() => { previous = _current; _current = null; ResetPending(); }, token).ConfigureAwait(false);
+        await OnUiAsync(() =>
+        {
+            previous = _current;
+            _current = null;
+            ResetPending();
+            if (!TerminalMode) Store.Dispatch(new ContainerShellAction.CommandEchoesCleared());
+        }, token).ConfigureAwait(false);
         if (previous is not null) await StopOwnerAsync(previous).ConfigureAwait(false);
         if (TerminalMode) while (_terminalOutput.Reader.TryRead(out _)) { }
     }
@@ -499,6 +521,7 @@ public sealed class ContainerShellRuntime
     {
         Task work = _operations.ShutdownAsync();
         List<Exception> failures = [];
+        await OnUiAsync(() => Store.Dispatch(new ContainerShellAction.CommandEchoesCleared()), CancellationToken.None).ConfigureAwait(false);
         await _switchGate.WaitAsync().ConfigureAwait(false);
         try
         {
