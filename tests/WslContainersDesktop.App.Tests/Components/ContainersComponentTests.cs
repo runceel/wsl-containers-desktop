@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.VisualStudio.TestTools.UnitTesting.AppContainer;
 using WslContainersDesktop.Domain;
@@ -26,6 +27,180 @@ namespace WslContainersDesktop_App_Tests.Components;
 public sealed class ContainersComponentTests
 {
     public TestContext TestContext { get; set; } = null!;
+
+    [UITestMethod]
+    public Task Page_SimpleTail_SendAndAsyncOutput_FollowWithoutMovingEditor() => RunOnUIThreadAsync(async () =>
+    {
+        var port = new FakeContainerExecSession();
+        var service = new FakeContainerManagementService { DefaultContainers = new[] { Row(ContainerState.Running) }, ExecSession = port };
+        await using var sessions = new Sessions(service, shellCapacity: 200);
+        await sessions.Shell.OpenAsync("a");
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.Appended(
+            Enumerable.Range(0, 200).Select(index => $"earlier {index}").ToImmutableArray()));
+        using var fixture = new PageFixture(sessions, EnglishResources(), showWithoutActivation: true);
+        await UntilAsync(() => Find<ListView>(fixture.Page, "LstShellOutput") is { ActualHeight: > 0 });
+        fixture.ResizeDips(820, 600);
+        await Task.Delay(80);
+        ListView list = Find<ListView>(fixture.Page, "LstShellOutput")!;
+        await UntilAsync(() => Descendants(list).OfType<ScrollViewer>().Any(view => view.ScrollableHeight > 0));
+        ScrollViewer scroll = Descendants(list).OfType<ScrollViewer>().First();
+        TextBox editor = Find<TextBox>(fixture.Page, "TxtShellCommand")!;
+        double editorY = editor.TransformToVisual(fixture.Surface).TransformPoint(default).Y;
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.InputChanged("pwd"));
+        await sessions.Shell.SendAsync();
+        await UntilAsync(() => scroll.VerticalOffset > 0 && AtTail(scroll),
+            () => $"After send: offset={scroll.VerticalOffset}, maximum={scroll.ScrollableHeight}");
+        for (int index = 0; index < 3; index++)
+        {
+            string text = $"asynchronous output {index}";
+            await port.Output.Writer.WriteAsync(text);
+            await UntilAsync(() => sessions.Shell.Store.GetSnapshot().Output[^1].Text == text && AtTail(scroll));
+        }
+        Assert.AreEqual(editorY, editor.TransformToVisual(fixture.Surface).TransformPoint(default).Y);
+        Assert.IsLessThanOrEqualTo(fixture.Surface.ActualHeight,
+            editorY + editor.ActualHeight, "The editor remains inside the viewport.");
+        Assert.HasCount(200, sessions.Shell.Store.GetSnapshot().Output);
+        await UntilAsync(() =>
+        {
+            if (list.ContainerFromIndex(list.Items.Count - 1) is not FrameworkElement row) return false;
+            double top = row.TransformToVisual(scroll).TransformPoint(default).Y;
+            return top >= -1 && top + row.ActualHeight <= scroll.ViewportHeight + 1;
+        });
+        await Task.Delay(80);
+        TestContext.WriteLine($"Followed send/output: offset={scroll.VerticalOffset}, maximum={scroll.ScrollableHeight}; editorY={editorY}.");
+        if (Environment.GetEnvironmentVariable("HAKONEXA_LAYOUT_EVIDENCE_DIRECTORY") is string directory)
+            await fixture.CaptureAsync(System.IO.Path.Combine(directory, "shell-tail-following.png"));
+    });
+
+    [UITestMethod]
+    public Task Page_SimpleTail_ReadEarlier_PausesUntilLatestOrAnotherValidSend() => RunOnUIThreadAsync(async () =>
+    {
+        var port = new FakeContainerExecSession();
+        var service = new FakeContainerManagementService { DefaultContainers = new[] { Row(ContainerState.Running) }, ExecSession = port };
+        await using var sessions = new Sessions(service);
+        await sessions.Shell.OpenAsync("a");
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.Appended(
+            Enumerable.Range(0, 200).Select(index => $"earlier {index}").ToImmutableArray()));
+        using var fixture = new PageFixture(sessions, EnglishResources(), showWithoutActivation: true);
+        await UntilAsync(() => Find<ListView>(fixture.Page, "LstShellOutput") is { ActualHeight: > 0 });
+        fixture.ResizeDips(820, 600);
+        await Task.Delay(80);
+        ListView list = Find<ListView>(fixture.Page, "LstShellOutput")!;
+        await UntilAsync(() => Descendants(list).OfType<ScrollViewer>().Any(view => view.ScrollableHeight > 0));
+        ScrollViewer scroll = Descendants(list).OfType<ScrollViewer>().First();
+        // The native scroll automation provider exercises navigation without desktop input.
+        await UntilAsync(() => AtTail(scroll));
+        var navigation = new List<string>();
+        scroll.ViewChanging += (_, args) => navigation.Add($"changing {scroll.VerticalOffset:F1}->{args.FinalView.VerticalOffset:F1} max={scroll.ScrollableHeight:F1}");
+        scroll.ViewChanged += (_, args) => navigation.Add($"changed {scroll.VerticalOffset:F1} max={scroll.ScrollableHeight:F1} intermediate={args.IsIntermediate} latest={Find<Button>(fixture.Page, "BtnShellLatest")?.Visibility}");
+        ScrollOutput(scroll, 0);
+        await UntilAsync(() => scroll.VerticalOffset < 1, () => string.Join("; ", navigation.TakeLast(20)));
+        await UntilAsync(() => Find<Button>(fixture.Page, "BtnShellLatest")?.Visibility == Visibility.Visible);
+        Button latest = Find<Button>(fixture.Page, "BtnShellLatest")!;
+        Assert.IsFalse(string.IsNullOrEmpty(AutomationProperties.GetName(latest)));
+        Assert.IsTrue(latest.IsTabStop);
+        TextBox editor = Find<TextBox>(fixture.Page, "TxtShellCommand")!;
+        editor.Text = "draft to preserve";
+        editor.Select(3, 2);
+        await port.Output.Writer.WriteAsync("while reading");
+        await UntilAsync(() => sessions.Shell.Store.GetSnapshot().Output[^1].Text == "while reading");
+        await Task.Delay(80);
+        Assert.IsLessThan(1, scroll.VerticalOffset);
+        Assert.AreEqual(3, editor.SelectionStart);
+        Assert.AreEqual(2, editor.SelectionLength);
+        editor.Text = " \r\n";
+        await sessions.Shell.SendAsync();
+        await Task.Delay(60);
+        Assert.IsLessThan(1, scroll.VerticalOffset, "Rejected whitespace must not resume following.");
+        Assert.AreEqual(Visibility.Visible, latest.Visibility);
+        if (Environment.GetEnvironmentVariable("HAKONEXA_LAYOUT_EVIDENCE_DIRECTORY") is string directory)
+            await fixture.CaptureAsync(System.IO.Path.Combine(directory, "shell-tail-paused.png"));
+        Invoke(latest);
+        await UntilAsync(() => AtTail(scroll) && latest.Visibility == Visibility.Collapsed);
+        ScrollOutput(scroll, 0);
+        await UntilAsync(() => scroll.VerticalOffset < 1 && latest.Visibility == Visibility.Visible);
+        editor.Text = "next command";
+        await sessions.Shell.SendAsync();
+        await UntilAsync(() => AtTail(scroll) && latest.Visibility == Visibility.Collapsed);
+        ScrollOutput(scroll, 0);
+        await UntilAsync(() => scroll.VerticalOffset < 1 && latest.Visibility == Visibility.Visible);
+        ScrollOutput(scroll, scroll.ScrollableHeight);
+        await UntilAsync(() => AtTail(scroll) && latest.Visibility == Visibility.Collapsed);
+        TestContext.WriteLine($"Latest/send/manual end resumed: offset={scroll.VerticalOffset}, maximum={scroll.ScrollableHeight}.");
+    });
+
+    [UITestMethod]
+    public Task Page_SimpleTail_EvictionHideAndTargetChange_DoNotReuseOldScrollRequests() => RunOnUIThreadAsync(async () =>
+    {
+        var service = new FakeContainerManagementService
+        {
+            DefaultContainers = new[] { Row(ContainerState.Running) }, ExecSession = new FakeContainerExecSession(),
+        };
+        await using var sessions = new Sessions(service, shellCapacity: 100);
+        await sessions.Shell.OpenAsync("a");
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.Appended(
+            Enumerable.Range(0, 100).Select(index => $"earlier {index}").ToImmutableArray()));
+        using var fixture = new PageFixture(sessions, EnglishResources(), showWithoutActivation: true);
+        await UntilAsync(() => Find<ListView>(fixture.Page, "LstShellOutput") is { ActualHeight: > 0 });
+        fixture.ResizeDips(820, 600);
+        await Task.Delay(80);
+        ListView list = Find<ListView>(fixture.Page, "LstShellOutput")!;
+        await UntilAsync(() => Descendants(list).OfType<ScrollViewer>().Any(view => view.ScrollableHeight > 0));
+        ScrollViewer scroll = Descendants(list).OfType<ScrollViewer>().First();
+        await UntilAsync(() => AtTail(scroll));
+        ScrollOutput(scroll, scroll.ScrollableHeight / 2);
+        await UntilAsync(() => Find<Button>(fixture.Page, "BtnShellLatest")?.Visibility == Visibility.Visible);
+        await Task.Delay(80);
+        var panel = (ItemsStackPanel)list.ItemsPanelRoot;
+        long first = sessions.Shell.Store.GetSnapshot().Output[panel.FirstVisibleIndex].Sequence;
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.Appended(["new bounded output"]));
+        await Task.Delay(80);
+        Assert.AreEqual(first, sessions.Shell.Store.GetSnapshot().Output[panel.FirstVisibleIndex].Sequence,
+            "Eviction before a retained reading anchor must not move to newer content.");
+        await sessions.Shell.HideAsync();
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.Appended(["while hidden"]));
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.VisibilityChanged(true));
+        await UntilAsync(() => list.ActualHeight > 0);
+        Assert.AreEqual(Visibility.Visible, Find<Button>(fixture.Page, "BtnShellLatest")!.Visibility);
+        await UntilAsync(() =>
+        {
+            if (list.ItemsPanelRoot is not ItemsStackPanel current) return false;
+            int index = current.FirstVisibleIndex;
+            return index >= 0 && index < sessions.Shell.Store.GetSnapshot().Output.Length &&
+                sessions.Shell.Store.GetSnapshot().Output[index].Sequence == first;
+        });
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.Appended(
+            Enumerable.Range(0, 120).Select(index => $"after full eviction {index}").ToImmutableArray()));
+        await UntilAsync(() => scroll.VerticalOffset < 1 &&
+            Descendants(list).OfType<TextBlock>().Any(text => text.Text == "after full eviction 20"));
+        Assert.AreEqual(Visibility.Visible, Find<Button>(fixture.Page, "BtnShellLatest")!.Visibility);
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.InputChanged("pending tail"));
+        await sessions.Shell.SendAsync();
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.Opening("b", "new target"));
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.Appended(["only new target output"]));
+        await UntilAsync(() => Find<ListView>(fixture.Page, "LstShellOutput") is { Items.Count: 1 });
+        ListView replacement = Find<ListView>(fixture.Page, "LstShellOutput")!;
+        await UntilAsync(() => Descendants(replacement).OfType<ScrollViewer>().Any());
+        Assert.AreEqual(0, Descendants(replacement).OfType<ScrollViewer>().First().VerticalOffset);
+        Assert.AreEqual(Visibility.Collapsed, Find<Button>(fixture.Page, "BtnShellLatest")!.Visibility);
+        await UntilAsync(() => Descendants(replacement).OfType<TextBlock>().Any(text => text.Text == "only new target output"));
+    });
+
+    private static Func<string, string> EnglishResources()
+    {
+        Dictionary<string, string> resources = XDocument.Load(Pages.ContainersResourceTests.FindResourcesFile())
+            .Descendants("data").ToDictionary(entry => entry.Attribute("name")!.Value, entry => entry.Element("value")!.Value);
+        return key => resources[key];
+    }
+
+    private static bool AtTail(ScrollViewer scroll) =>
+        scroll.ScrollableHeight - scroll.VerticalOffset <= 1;
+
+    private static void ScrollOutput(ScrollViewer scroll, double offset)
+    {
+        var provider = (IScrollProvider)new ScrollViewerAutomationPeer(scroll).GetPattern(PatternInterface.Scroll);
+        provider.SetScrollPercent(-1, offset / scroll.ScrollableHeight * 100);
+    }
 
     [UITestMethod]
     public Task Page_CommandTranscript_DistinguishesPendingDeliveredAndFailedCommandsFromOutput() => RunOnUIThreadAsync(async () =>
@@ -785,12 +960,12 @@ public sealed class ContainersComponentTests
         }
     }
 
-    private sealed class Sessions(FakeContainerManagementService service) : IAsyncDisposable
+    private sealed class Sessions(FakeContainerManagementService service, int shellCapacity = 5000) : IAsyncDisposable
     {
         internal ContainerListRuntime List { get; } = new(service);
         internal ContainerDetailsRuntime Details { get; } = new(service);
         internal ContainerLogsRuntime Logs { get; } = new(service);
-        internal ContainerShellRuntime Shell { get; } = new(service);
+        internal ContainerShellRuntime Shell { get; } = new(service, capacity: shellCapacity);
         internal ReactorComponentFixture Mount(Func<Container, Task<bool>>? confirm = null,
             Func<string, string>? resource = null, Func<ContainerBulkRequest, Task<bool>>? confirmStop = null) =>
             new(new ContainersComponent(List, Details, Logs, Shell,

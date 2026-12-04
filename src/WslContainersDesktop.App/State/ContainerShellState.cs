@@ -15,6 +15,8 @@ public sealed record ContainerShellState
     public int Capacity { get; init; } = 5000;
     /// <summary>Gets the next output identity across selections.</summary>
     public long NextSequence { get; init; }
+    /// <summary>Gets the simple-shell viewport request revision, advanced only for an accepted send.</summary>
+    public long TailRequestRevision { get; init; }
     /// <summary>Gets the shared editable command, including unsubmitted edits.</summary>
     public string CommandText { get; init; } = string.Empty;
     /// <summary>Gets bounded, process-only command histories in least-recently-used order.</summary>
@@ -115,6 +117,7 @@ public static class ContainerShellReducer
             Output = state.Output.Append(new ContainerOutputLine(state.NextSequence, echo.Command, ContainerOutputKind.CommandSending))
                 .TakeLast(state.Capacity).ToImmutableArray(),
             NextSequence = state.NextSequence + 1,
+            TailRequestRevision = state.TailRequestRevision + 1,
         },
         ContainerShellAction.CommandEchoFinished echo when state.Output.Any(line =>
             line.Sequence == echo.Sequence && line.Kind == ContainerOutputKind.CommandSending) => state with

@@ -51,6 +51,10 @@ the panel keeps them; disconnect, exec exit, or a new connection removes them.
 Clearing command history does not clear the output.
 Details and Logs use a separate, bounded expandable area while Shell is visible;
 at small heights they yield to the editor. Hide Shell to give those panels the full area.
+Sending a command scrolls to the latest entry and follows subsequent output.
+Scroll upward to read earlier output without being pulled back; **Jump to latest**,
+scrolling back to the bottom, or sending another command resumes following.
+The input stays fixed, and reading position is retained while its output remains in the buffer.
 The two modes do **not** share working directory, environment variables, or running
 commands. Opening, hiding, or disconnecting one mode does not stop the other.
 

@@ -34,12 +34,15 @@ public sealed class ContainerShellRuntimeTests
             Assert.AreEqual("next draft", runtime.Store.GetSnapshot().CommandText);
             Assert.AreEqual(ContainerOutputKind.Command, runtime.Store.GetSnapshot().Output[1].Kind);
             Assert.AreEqual(sequence, runtime.Store.GetSnapshot().Output[1].Sequence);
+            Assert.AreEqual(1L, runtime.Store.GetSnapshot().TailRequestRevision,
+                "Output, completion, and a duplicate busy send must not create additional tail requests.");
             runtime.Store.Dispatch(new ContainerShellAction.InputChanged("true"));
             await runtime.SendAsync();
             Assert.AreEqual(new ContainerOutputLine(sequence + 2, "true", ContainerOutputKind.Command),
                 runtime.Store.GetSnapshot().Output[^1], "A command with no output still has one transcript entry.");
             runtime.Store.Dispatch(new ContainerShellAction.ClearHistory("a"));
             Assert.AreEqual(2, runtime.Store.GetSnapshot().Output.Count(line => line.Kind == ContainerOutputKind.Command));
+            Assert.AreEqual(2L, runtime.Store.GetSnapshot().TailRequestRevision);
         }
         finally { session.SendGate.TrySetResult(); await runtime.ShutdownAsync(); }
     }
@@ -61,6 +64,8 @@ public sealed class ContainerShellRuntimeTests
             Assert.IsTrue(runtime.Store.GetSnapshot().IsError);
             Assert.AreEqual("retry me", runtime.Store.GetSnapshot().CommandText);
             Assert.IsEmpty(runtime.Store.GetSnapshot().CommandHistory);
+            Assert.AreEqual(1L, runtime.Store.GetSnapshot().TailRequestRevision,
+                "An attempted write still reveals its failed-command row.");
         }
         finally { await runtime.ShutdownAsync(); }
     }
@@ -86,6 +91,8 @@ public sealed class ContainerShellRuntimeTests
             terminal.Store.Dispatch(new ContainerShellAction.InputChanged("echo legacy caller"));
             await terminal.SendAsync();
             Assert.IsEmpty(terminal.Store.GetSnapshot().Output);
+            Assert.AreEqual(0L, runtime.Store.GetSnapshot().TailRequestRevision);
+            Assert.AreEqual(0L, terminal.Store.GetSnapshot().TailRequestRevision);
         }
         finally { await Task.WhenAll(runtime.ShutdownAsync(), terminal.ShutdownAsync()); }
     }
