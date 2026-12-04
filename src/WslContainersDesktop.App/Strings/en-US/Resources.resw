@@ -262,7 +262,7 @@
     <value>Details</value>
   </data>
   <data name="BtnShell.Content" xml:space="preserve">
-    <value>Shell</value>
+    <value>Simple shell</value>
   </data>
   <data name="BtnMoreActions.Content" xml:space="preserve">
     <value>…</value>
@@ -270,6 +270,13 @@
   <data name="MenuDetails.Text" xml:space="preserve">
     <value>Details</value>
   </data>
+  <data name="ShellActions" xml:space="preserve"><value>Shell actions and connection information</value></data>
+  <data name="ShellTargetIdentity" xml:space="preserve"><value>{0} ({1})</value></data>
+  <data name="ShellHidePanel" xml:space="preserve"><value>Hide panel (keep connection)</value></data>
+  <data name="ShellTerminalAction" xml:space="preserve"><value>Terminal ↗</value></data>
+  <data name="ShellTerminalSeparate" xml:space="preserve"><value>Open Terminal in a separate window and connection</value></data>
+  <data name="ShellErrorDetails" xml:space="preserve"><value>Error details</value></data>
+  <data name="ShellAuxiliaryPanels" xml:space="preserve"><value>Details and logs</value></data>
   <data name="MenuShell.Text" xml:space="preserve">
     <value>Shell</value>
   </data>
@@ -310,13 +317,13 @@
     <value>Close</value>
   </data>
   <data name="TxtShellPanelTitle.Text" xml:space="preserve">
-    <value>Container shell</value>
+    <value>Simple shell</value>
   </data>
   <data name="BtnOpenShellWindow.Content" xml:space="preserve">
-    <value>Open in window</value>
+    <value>Open terminal</value>
   </data>
   <data name="BtnCloseShell.Content" xml:space="preserve">
-    <value>Close shell</value>
+    <value>Disconnect</value>
   </data>
   <data name="TxtShellCommand.Header" xml:space="preserve">
     <value>Command</value>
@@ -328,13 +335,13 @@
     <value>Container logs</value>
   </data>
   <data name="ShellWindow.Title" xml:space="preserve">
-    <value>Container shell</value>
+    <value>Terminal — Hakonexa</value>
   </data>
   <data name="LogsWindowTitleBar.Title" xml:space="preserve">
     <value>Container logs</value>
   </data>
   <data name="ShellWindowTitleBar.Title" xml:space="preserve">
-    <value>Container shell</value>
+    <value>Terminal — Hakonexa</value>
   </data>
   <data name="ImagesPageTitle.Text" xml:space="preserve">
     <value>Images</value>
@@ -720,6 +727,31 @@
     <value>Clear this container's history</value>
   </data>
   <data name="ShellHistoryPrivacy" xml:space="preserve">
-    <value>History may contain secrets. It stays in app memory until cleared or the app exits (50 commands per container, up to 20 containers). Clearing does not erase the command input, output, or the container shell's own history.</value>
+    <value>History and output may contain secrets. Sent commands also appear in the bounded output, in app memory only, until this connection ends. History stays in app memory until cleared or the app exits (50 commands per container, up to 20 containers). Clearing history does not erase the command input, output, or the container shell's own history.</value>
   </data>
+  <data name="ShellCommandSending" xml:space="preserve"><value>Sending &gt; {0}</value></data>
+  <data name="ShellLatestOutput" xml:space="preserve"><value>Jump to latest</value></data>
+  <data name="ShellCommandSendFailed" xml:space="preserve"><value>Send failed &gt; {0}</value></data>
+  <data name="TerminalAccessibleName" xml:space="preserve"><value>Interactive container shell terminal</value></data>
+  <data name="TerminalUnavailable" xml:space="preserve"><value>Terminal unavailable. WebView2 Runtime is required; resolve the error and restart Hakonexa to reconnect.</value></data>
+  <data name="TerminalWindowDescription" xml:space="preserve"><value>Use the dedicated terminal window to interact with this shell. Hiding and reopening it preserves the connection and terminal state.</value></data>
+  <data name="TerminalHide" xml:space="preserve"><value>Hide terminal</value></data>
+  <data name="TerminalPrivacy" xml:space="preserve"><value>Type directly in the terminal. Ctrl+C interrupts; Ctrl+D sends EOF. Ctrl+Shift+C/V copies/pastes; Ctrl+Shift+Escape leaves the terminal. Hakonexa does not record command history; your shell may save it inside the container.</value></data>
+  <data name="TerminalPasteTitle" xml:space="preserve"><value>Paste into the shell?</value></data>
+  <data name="TerminalPasteWarning" xml:space="preserve"><value>Clipboard text may execute commands, including hidden control characters. Paste only content you trust.</value></data>
+  <data name="TerminalPasteConfirm" xml:space="preserve"><value>Paste</value></data>
+  <data name="TerminalPasteCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="TerminalPasteTooLarge" xml:space="preserve"><value>Paste is limited to 262,144 characters.</value></data>
+  <data name="SimpleShellModeName" xml:space="preserve"><value>Simple shell</value></data>
+  <data name="TerminalModeName" xml:space="preserve"><value>Terminal</value></data>
+  <data name="MenuTerminal.Text" xml:space="preserve"><value>Terminal</value></data>
+  <data name="ShellUnnamedTarget" xml:space="preserve"><value>Container</value></data>
+  <data name="ShellConnecting" xml:space="preserve"><value>Connecting…</value></data>
+  <data name="ShellConnected" xml:space="preserve"><value>Connected</value></data>
+  <data name="ShellDisconnected" xml:space="preserve"><value>Disconnected</value></data>
+  <data name="ShellIndependentConnections" xml:space="preserve"><value>Simple shell and Terminal use separate connections. Working directory, environment variables, and running commands are not shared.</value></data>
+  <data name="TerminalHideDescription" xml:space="preserve"><value>Hide or × keeps this connection and screen while another Hakonexa window remains. Closing the last window ends both shell connections.</value></data>
+  <data name="ShellSwitchTitle" xml:space="preserve"><value>Switch {0} target?</value></data>
+  <data name="ShellSwitchMessage" xml:space="preserve"><value>Disconnect {0} ({1}) and connect to {2} ({3}) in {4}? Commands running in this connection will be interrupted. The other shell mode is not affected.</value></data>
+  <data name="ShellSwitchConfirm" xml:space="preserve"><value>Disconnect and switch</value></data>
 </root>

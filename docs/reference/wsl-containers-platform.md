@@ -1,6 +1,6 @@
 # WSL Containers プラットフォーム仕様サマリ
 
-> **最終確認日: 2026-09-10**（WSL / wslc 2.9.11.0 で確認。**Public Preview** のため
+> **最終確認日: 2026-12-03**（一覧・statsはwslc 2.9.11.0、対話execは3.0.5.0で確認。**Public Preview** のため
 > 仕様は変わりやすい。実装前に必ず一次情報源または Microsoft Learn MCP で最新情報を確認すること）
 
 本アプリ（Hakonexa - WSL Containers Manager）は、この「WSL Containers」機能をGUIで管理するための
@@ -77,6 +77,17 @@ Microsoft Build 2026 で、WSL (Windows Subsystem for Linux) に **WSL Container
     単位は2進接頭辞（`MiB`/`GiB` 等）。CPUは末尾に `%` が付く（例: `"0.00%"`）。
   - 本アプリが利用するのは `ID` / `Name` / `CPUPerc` / `MemUsage` のみ。
     `BlockIO` / `MemPerc` / `NetIO` / `PIDs` は現状は使わない。
+
+#### 対話execとTTY（wslc 3.0.5.0、2026-12-03確認）
+
+- `container exec -i -t -e TERM=xterm-256color <id> /bin/sh`でコンテナー内TTYを要求できる。
+  Windows側ConPTYの作成だけでコンテナーTTYが得られるとは見なさない。
+- WSL 3.0.5公式の[ContainerExecCommand](https://github.com/microsoft/WSL/blob/3.0.5/src/windows/wslc/commands/ContainerExecCommand.cpp)
+  と[exec E2E](https://github.com/microsoft/WSL/blob/3.0.5/test/windows/wslc/WSLCE2EContainerExecTests.cpp)
+  を基準にする。専用Alpine fixtureでstdin/stdout/stderrのTTY、文字単位resize、
+  ETXによるCtrl+Cとshell生存、Ctrl+Dによるexec終了を実機確認している。
+- Ctrl+CはTTYへ制御文字を渡す。任意signal APIのサポートやコンテナー停止へ置き換えない。
+  対応しない`wslc`ではエラーを明示し、別backendへ無言で切り替えない。
 
 ### 2. WSL Container API（本アプリが主に統合すべき対象）
 

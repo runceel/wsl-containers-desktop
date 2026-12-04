@@ -3,12 +3,14 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using WslContainersDesktop_App.Components;
 using WslContainersDesktop_App.State;
+using WslContainersDesktop_App.Windows;
 
 namespace WslContainersDesktop_App;
 
 public sealed partial class MainWindow : Window
 {
     private readonly NavigationSession _navigation;
+    private readonly WindowCaptionTheme _captionTheme;
     private bool _uiReleased;
 
     /// <summary>Hosts the Reactor shell inside the existing native window chrome.</summary>
@@ -24,6 +26,7 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         AppWindow.SetIcon("Assets/AppIcon.ico");
+        _captionTheme = new(AppWindow.TitleBar, AppTitleBar);
 
         ShellHost.Mount(shell);
         Closed += MainWindow_Closed;
@@ -40,6 +43,7 @@ public sealed partial class MainWindow : Window
     {
         if (_uiReleased) return;
         _uiReleased = true;
+        _captionTheme.Dispose();
         ShellHost.Dispose();
     }
 

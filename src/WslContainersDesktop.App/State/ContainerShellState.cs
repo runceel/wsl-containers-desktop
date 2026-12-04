@@ -7,12 +7,16 @@ public sealed record ContainerShellState
 {
     /// <summary>Gets the selected container identity.</summary>
     public string? SelectedId { get; init; }
+    /// <summary>Gets the display name for this mode's selected target.</summary>
+    public string? SelectedName { get; init; }
     /// <summary>Gets retained output chunks with stable identities.</summary>
     public ImmutableArray<ContainerOutputLine> Output { get; init; } = [];
     /// <summary>Gets the maximum retained output count.</summary>
     public int Capacity { get; init; } = 5000;
     /// <summary>Gets the next output identity across selections.</summary>
     public long NextSequence { get; init; }
+    /// <summary>Gets the simple-shell viewport request revision, advanced only for an accepted send.</summary>
+    public long TailRequestRevision { get; init; }
     /// <summary>Gets the shared editable command, including unsubmitted edits.</summary>
     public string CommandText { get; init; } = string.Empty;
     /// <summary>Gets bounded, process-only command histories in least-recently-used order.</summary>
@@ -28,6 +32,8 @@ public sealed record ContainerShellState
     public bool IsVisible { get; init; }
     /// <summary>Gets whether the current exec session is connected.</summary>
     public bool IsConnected { get; init; }
+    /// <summary>Gets whether an accepted connection request is in progress.</summary>
+    public bool IsOpening { get; init; }
     /// <summary>Gets whether the current command is being sent.</summary>
     public bool IsSending { get; init; }
     /// <summary>Gets whether the current status is an error.</summary>
@@ -42,11 +48,21 @@ public sealed record ContainerShellState
 public abstract record ContainerShellAction
 {
     /// <summary>Begins a selection without losing unsubmitted command text.</summary>
-    public sealed record Opening(string Id) : ContainerShellAction;
+    public sealed record Opening(string Id, string? Name = null) : ContainerShellAction;
+    /// <summary>Refreshes the target label without clearing its session or draft.</summary>
+    public sealed record TargetNamed(string Name) : ContainerShellAction;
+    /// <summary>Reports a rejected request without disconnecting the current target.</summary>
+    public sealed record RequestRejected(string Message) : ContainerShellAction;
     /// <summary>Publishes connection or failure status.</summary>
     public sealed record StatusChanged(bool Connected, string Message, bool IsError = false) : ContainerShellAction;
     /// <summary>Appends retained output chunks.</summary>
     public sealed record Appended(ImmutableArray<string> Chunks) : ContainerShellAction;
+    /// <summary>Reserves a transcript position before invoking the command writer.</summary>
+    public sealed record CommandEchoStarted(string Command) : ContainerShellAction;
+    /// <summary>Updates delivery status without moving or resurrecting the transcript entry.</summary>
+    public sealed record CommandEchoFinished(long Sequence, bool Succeeded) : ContainerShellAction;
+    /// <summary>Removes command text from the transcript when its exec lifetime ends.</summary>
+    public sealed record CommandEchoesCleared : ContainerShellAction;
     /// <summary>Updates the shared command editor.</summary>
     public sealed record InputChanged(string Text) : ContainerShellAction;
     /// <summary>Changes inline visibility without disconnecting the session.</summary>
@@ -78,17 +94,42 @@ public static class ContainerShellReducer
     {
         ContainerShellAction.Opening opening => state with
         {
-            SelectedId = opening.Id, Output = [], IsVisible = true, IsConnected = false,
+            SelectedId = opening.Id, SelectedName = opening.Name ?? (state.SelectedId == opening.Id ? state.SelectedName : null),
+            Output = state.SelectedId == opening.Id ? state.Output : [],
+            IsVisible = true, IsConnected = false, IsOpening = true,
             IsSending = false, IsError = false, StatusMessage = null,
             Histories = TouchHistory(state.Histories, opening.Id),
             RecallDraft = state.SelectedId == opening.Id ? state.RecallDraft : null,
         },
         ContainerShellAction.StatusChanged status => state with
         {
-            IsConnected = status.Connected, StatusMessage = status.Message, IsError = status.IsError,
+            IsConnected = status.Connected, IsOpening = false, StatusMessage = status.Message, IsError = status.IsError,
             ErrorRevision = state.ErrorRevision + (status.IsError ? 1 : 0),
         },
+        ContainerShellAction.TargetNamed named => state with { SelectedName = named.Name },
+        ContainerShellAction.RequestRejected rejected => state with
+        {
+            IsVisible = true, StatusMessage = rejected.Message, IsError = true, ErrorRevision = state.ErrorRevision + 1,
+        },
         ContainerShellAction.InputChanged input => state with { CommandText = input.Text },
+        ContainerShellAction.CommandEchoStarted echo => state with
+        {
+            Output = state.Output.Append(new ContainerOutputLine(state.NextSequence, echo.Command, ContainerOutputKind.CommandSending))
+                .TakeLast(state.Capacity).ToImmutableArray(),
+            NextSequence = state.NextSequence + 1,
+            TailRequestRevision = state.TailRequestRevision + 1,
+        },
+        ContainerShellAction.CommandEchoFinished echo when state.Output.Any(line =>
+            line.Sequence == echo.Sequence && line.Kind == ContainerOutputKind.CommandSending) => state with
+        {
+            Output = state.Output.Select(line => line.Sequence == echo.Sequence
+                ? line with { Kind = echo.Succeeded ? ContainerOutputKind.Command : ContainerOutputKind.CommandFailed }
+                : line).ToImmutableArray(),
+        },
+        ContainerShellAction.CommandEchoesCleared when state.Output.Any(line => line.Kind != ContainerOutputKind.Standard) => state with
+        {
+            Output = state.Output.Where(line => line.Kind == ContainerOutputKind.Standard).ToImmutableArray(),
+        },
         ContainerShellAction.CommandSent sent when sent.HistoryRevision == state.HistoryRevision &&
             !string.IsNullOrWhiteSpace(sent.Command) => state with
         {

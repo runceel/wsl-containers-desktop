@@ -79,7 +79,24 @@ public sealed class WslcCliRunner : IWslcCliRunner
     public async Task<IContainerExecSession> OpenInteractiveAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken = default)
     {
         var process = _processFactory.CreateInteractive(ExecutablePath, arguments);
-        await process.StartAsync(cancellationToken);
-        return new WslcContainerExecSession(process);
+        try
+        {
+            await process.StartAsync(cancellationToken);
+            return new WslcContainerExecSession(process);
+        }
+        catch (Exception startupError)
+        {
+            List<Exception> failures = [startupError];
+            try
+            {
+                if (process is IWslcTerminalProcess terminal) await terminal.CloseAsync().ConfigureAwait(false);
+                else process.Kill();
+            }
+            catch (Exception cleanupError) { failures.Add(cleanupError); }
+            try { process.Dispose(); }
+            catch (Exception disposeError) { failures.Add(disposeError); }
+            if (failures.Count > 1) throw new AggregateException(failures);
+            throw;
+        }
     }
 }

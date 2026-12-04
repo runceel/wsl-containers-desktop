@@ -18,6 +18,7 @@ public sealed class ContainerShellRuntime
     private readonly IUiDispatcher _dispatcher;
     private readonly RuntimeOperations _operations = new();
     private readonly SemaphoreSlim _switchGate = new(1, 1);
+    private readonly SemaphoreSlim _requestGate = new(1, 1);
     private readonly object _stateGate = new();
     private readonly object _queueGate = new();
     private readonly object _shutdownGate = new();
@@ -27,26 +28,153 @@ public sealed class ContainerShellRuntime
     private long _operationId;
     private long _generation;
     private long _displayGeneration;
+    private string? _terminalFailure;
 
     /// <summary>Creates a shell owner independent of mounted UI hosts.</summary>
-    public ContainerShellRuntime(IContainerManagementService service, IUiDispatcher? dispatcher = null, int capacity = 5000)
+    public ContainerShellRuntime(IContainerManagementService service, IUiDispatcher? dispatcher = null, int capacity = 5000,
+        bool terminalMode = false)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         _service = service;
         _dispatcher = dispatcher ?? new ImmediateUiDispatcher();
         _capacity = capacity;
+        TerminalMode = terminalMode;
         Store = new(new ContainerShellState { Capacity = capacity }, ContainerShellReducer.Reduce);
     }
     /// <summary>Gets shared immutable shell presentation.</summary>
     public StateStore<ContainerShellState, ContainerShellAction> Store { get; }
+    /// <summary>Gets whether this runtime requires a raw terminal port rather than a line editor.</summary>
+    public bool TerminalMode { get; }
+    /// <summary>Gets the active exec identity for rejecting input from a stale renderer.</summary>
+    public long TerminalSessionId => GetCurrent()?.TerminalSession ?? 0;
+    /// <summary>Gets the bounded, single-consumer terminal output stream.</summary>
+    public ChannelReader<TerminalOutputFrame> TerminalOutput => _terminalOutput.Reader;
+    private readonly Channel<TerminalOutputFrame> _terminalOutput = Channel.CreateBounded<TerminalOutputFrame>(1);
+    /// <summary>Sends unchanged terminal input only to the matching live exec.</summary>
+    public Task WriteTerminalInputAsync(long session, string input)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(input.Length, 16384);
+        return TerminalOperationAsync(session, terminal => terminal.WriteInputAsync(input, GetTerminalToken(session)));
+    }
+    /// <summary>Resizes the matching live terminal, in character cells.</summary>
+    public Task ResizeTerminalAsync(long session, int columns, int rows) =>
+        TerminalOperationAsync(session, terminal => terminal.ResizeAsync(columns, rows, GetTerminalToken(session)));
+    /// <summary>Notifies the native host owner to release the single emulator at application shutdown.</summary>
+    public event Func<Task>? TerminalShutdown;
+    /// <summary>Fails closed after a renderer failure; a new application lifetime is required to recover.</summary>
+    public Task ReportTerminalErrorAsync(string message)
+    {
+        if (IsShuttingDown) return OnUiAsync(() =>
+            Store.Dispatch(new ContainerShellAction.StatusChanged(false, message, true)), CancellationToken.None);
+        return RunAsync(async token =>
+        {
+            await OnUiAsync(() =>
+            {
+                Volatile.Write(ref _terminalFailure, message);
+                Store.Dispatch(new ContainerShellAction.StatusChanged(false, message, true));
+            }, token).ConfigureAwait(false);
+            await _switchGate.WaitAsync(token).ConfigureAwait(false);
+            try { await StopCurrentAsync(token).ConfigureAwait(false); }
+            finally { _switchGate.Release(); }
+        });
+    }
+
+    private CancellationToken GetTerminalToken(long session)
+    {
+        ExecOwner? owner = GetCurrent();
+        return owner?.TerminalSession == session ? owner.Cancellation.Token : new CancellationToken(true);
+    }
+
+    private Task TerminalOperationAsync(long session, Func<IContainerTerminalSession, Task> operation) =>
+        RunAsync(async token =>
+        {
+            ExecOwner? owner = GetCurrent();
+            if (!TerminalMode || Volatile.Read(ref _terminalFailure) is not null ||
+                owner?.TerminalSession != session || owner.Port.IsClosed) return;
+            try
+            {
+                if (owner.Port is not IContainerTerminalSession terminal)
+                    throw new NotSupportedException("The selected backend does not provide a terminal.");
+                await operation(terminal).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (owner.Cancellation.IsCancellationRequested) { }
+            catch (Exception error)
+            {
+                await StatusAsync(owner.Generation, false, error.Message, true, token).ConfigureAwait(false);
+                throw;
+            }
+        });
     /// <summary>Gets whether terminal shutdown has started.</summary>
     public bool IsShuttingDown => _operations.IsShuttingDown;
     /// <summary>Opens or reuses the requested live session.</summary>
     public Task OpenAsync(string id, ContainerDetail? knownDetail = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(id);
-        return RunAsync(token => OpenCoreAsync(id, knownDetail, token));
+        return RunAsync(token => OpenCoreAsync(id, knownDetail, token, knownDetail?.Name));
+    }
+    /// <summary>Validates an interactive target request before asking permission to replace this mode's connection.</summary>
+    public async Task<bool> RequestOpenAsync(Container target, Func<ContainerShellState, Container, Task<bool>> confirmSwitch)
+    {
+        bool accepted = false;
+        await RunAsync(async token =>
+        {
+            await _requestGate.WaitAsync(token).ConfigureAwait(false);
+            long generation = 0;
+            try
+            {
+                await OnUiAsync(() => generation = _generation, token).ConfigureAwait(false);
+                ExecOwner? owner = GetCurrent();
+                if (target.State == ContainerState.Running && owner?.Id == target.Id &&
+                    !owner.Port.IsClosed && owner.ReaderTask is { IsCompleted: false })
+                {
+                    await OnUiAsync(() =>
+                    {
+                        Store.Dispatch(new ContainerShellAction.VisibilityChanged(true));
+                        Store.Dispatch(new ContainerShellAction.TargetNamed(target.Name));
+                        Store.Dispatch(new ContainerShellAction.StatusChanged(true, Connected));
+                    }, token).ConfigureAwait(false);
+                    accepted = true;
+                    return;
+                }
+                async Task<bool> ValidateAsync()
+                {
+                    IReadOnlyList<Container> rows = await _service.GetContainersAsync(token).ConfigureAwait(false);
+                    if (!IsCurrent(generation)) return false;
+                    Container? latest = rows.FirstOrDefault(row => row.Id == target.Id);
+                    if (latest?.State == ContainerState.Running) return true;
+                    await OnUiAsync(() =>
+                    {
+                        if (IsCurrent(generation))
+                            Store.Dispatch(new ContainerShellAction.RequestRejected(latest is null
+                                ? $"Container '{target.Name}' ({target.Id}) is no longer available." : $"{target.Name}: {Stopped}"));
+                    }, token).ConfigureAwait(false);
+                    return false;
+                }
+                if (!await ValidateAsync().ConfigureAwait(false) || !IsCurrent(generation)) return;
+                ContainerShellState current = Store.GetSnapshot();
+                if (owner is not null && !owner.Port.IsClosed && owner.Id != target.Id)
+                {
+                    Task<bool>? confirmation = null;
+                    await OnUiAsync(() => confirmation = confirmSwitch(current, target), token).ConfigureAwait(false);
+                    if (!await confirmation!.WaitAsync(token).ConfigureAwait(false) || !IsCurrent(generation)) return;
+                    if (!await ValidateAsync().ConfigureAwait(false) || !IsCurrent(generation)) return;
+                }
+                await OpenCoreAsync(target.Id, null, token, target.Name).ConfigureAwait(false);
+                accepted = true;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception error)
+            {
+                if (token.IsCancellationRequested) throw;
+                await OnUiAsync(() =>
+                {
+                    if (IsCurrent(generation)) Store.Dispatch(new ContainerShellAction.RequestRejected(error.Message));
+                }, token).ConfigureAwait(false);
+            }
+            finally { _requestGate.Release(); }
+        }).ConfigureAwait(false);
+        return accepted;
     }
     /// <summary>Hides the inline panel without closing the session.</summary>
     public Task HideAsync() => RunAsync(token =>
@@ -93,7 +221,7 @@ public sealed class ContainerShellRuntime
     /// <summary>Observes UI work with the terminal owner's error boundary.</summary>
     public Task RunFromUiAsync(Func<Task> operation) => _operations.RunFromUiAsync(operation);
 
-    private async Task OpenCoreAsync(string id, ContainerDetail? knownDetail, CancellationToken token)
+    private async Task OpenCoreAsync(string id, ContainerDetail? knownDetail, CancellationToken token, string? name = null)
     {
         long generation = 0;
         long errorRevision = 0;
@@ -101,7 +229,7 @@ public sealed class ContainerShellRuntime
         {
             generation = ++_generation;
             ResetPending();
-            Store.Dispatch(new ContainerShellAction.Opening(id));
+            Store.Dispatch(new ContainerShellAction.Opening(id, name));
             errorRevision = Store.GetSnapshot().ErrorRevision;
             if (_current?.Id == id && _current.IsSending) Store.Dispatch(new ContainerShellAction.SendStarted());
         }, token).ConfigureAwait(false);
@@ -110,6 +238,11 @@ public sealed class ContainerShellRuntime
         try
         {
             if (!IsCurrent(generation)) return;
+            if (Volatile.Read(ref _terminalFailure) is { } terminalFailure)
+            {
+                await StatusAsync(generation, false, terminalFailure, true, token).ConfigureAwait(false);
+                return;
+            }
             bool stopped = knownDetail?.Id == id && knownDetail.State != ContainerState.Running;
             ExecOwner? current = GetCurrent();
             if (!stopped && current?.Id == id && !current.Port.IsClosed && current.ReaderTask is { IsCompleted: false })
@@ -133,6 +266,8 @@ public sealed class ContainerShellRuntime
             }
             IContainerExecSession port = await _service.OpenExecSessionAsync(id, token).ConfigureAwait(false);
             created = new ExecOwner(id, port, generation, token);
+            if (TerminalMode && port is not IContainerTerminalSession)
+                throw new NotSupportedException("The selected backend does not provide a terminal.");
             await OnUiAsync(() =>
             {
                 if (!IsCurrent(generation)) return;
@@ -174,6 +309,7 @@ public sealed class ContainerShellRuntime
         ExecOwner? owner = null;
         string submitted = string.Empty;
         long historyRevision = 0;
+        long echoSequence = 0;
         var joined = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         bool succeeded = false;
         try
@@ -184,7 +320,7 @@ public sealed class ContainerShellRuntime
                 await OnUiAsync(() =>
                 {
                     ExecOwner? current = _current;
-                    if (current is null || current.Port.IsClosed || !IsCurrent(current))
+                    if (current is null || current.Port.IsClosed || current.ReaderTask is { IsCompleted: true } || !IsCurrent(current))
                     {
                         Store.Dispatch(new ContainerShellAction.StatusChanged(false, Disconnected, true));
                         return;
@@ -196,6 +332,11 @@ public sealed class ContainerShellRuntime
                     owner.SendJoined = joined.Task;
                     owner.IsSending = true;
                     Store.Dispatch(new ContainerShellAction.SendStarted());
+                    if (!TerminalMode)
+                    {
+                        echoSequence = Store.GetSnapshot().NextSequence;
+                        Store.Dispatch(new ContainerShellAction.CommandEchoStarted(submitted.TrimEnd('\r', '\n')));
+                    }
                 }, token).ConfigureAwait(false);
             }
             finally { _switchGate.Release(); }
@@ -227,6 +368,8 @@ public sealed class ContainerShellRuntime
                     await OnUiAsync(() =>
                     {
                         owner.IsSending = false;
+                        if (!TerminalMode && IsSelectedOwner(owner))
+                            Store.Dispatch(new ContainerShellAction.CommandEchoFinished(echoSequence, succeeded));
                         if (succeeded)
                             Store.Dispatch(new ContainerShellAction.CommandSent(owner.Id, submitted.TrimEnd('\r', '\n'), historyRevision));
                         if (IsSelectedOwner(owner)) Store.Dispatch(new ContainerShellAction.SendFinished(succeeded ? submitted : null));
@@ -238,6 +381,22 @@ public sealed class ContainerShellRuntime
 
     private async Task ReadOutputAsync(ExecOwner owner, CancellationToken token)
     {
+        if (TerminalMode)
+        {
+            try
+            {
+                await WriteTerminalOutputAsync(owner, string.Empty).ConfigureAwait(false);
+                await foreach (string chunk in owner.Port.ReadOutputAsync(owner.Cancellation.Token).ConfigureAwait(false))
+                    await WriteTerminalOutputAsync(owner, chunk).ConfigureAwait(false);
+                await StatusAsync(owner.Generation, false, Disconnected, false, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (owner.Cancellation.IsCancellationRequested) { }
+            catch (Exception error)
+            {
+                await StatusAsync(owner.Generation, false, error.Message, true, token).ConfigureAwait(false);
+            }
+            return;
+        }
         using var pump = CancellationTokenSource.CreateLinkedTokenSource(owner.Cancellation.Token);
         var pending = Channel.CreateBounded<PendingChunk>(new BoundedChannelOptions(_capacity)
         {
@@ -251,9 +410,14 @@ public sealed class ContainerShellRuntime
             await Task.WhenAll(reader, delivery).ConfigureAwait(false);
             await OnUiAsync(() =>
             {
-                if (IsCurrent(owner)) Store.Dispatch(new ContainerShellAction.StatusChanged(false, Disconnected));
+                if (IsCurrent(owner))
+                {
+                    Store.Dispatch(new ContainerShellAction.CommandEchoesCleared());
+                    Store.Dispatch(new ContainerShellAction.StatusChanged(false, Disconnected));
+                }
             }, token).ConfigureAwait(false);
         }
+
         catch (OperationCanceledException canceled) when (pump.IsCancellationRequested && canceled.CancellationToken == pump.Token)
         {
             token.ThrowIfCancellationRequested();
@@ -263,10 +427,21 @@ public sealed class ContainerShellRuntime
             if (token.IsCancellationRequested) throw;
             await OnUiAsync(() =>
             {
-                if (IsSelectedOwner(owner)) Store.Dispatch(new ContainerShellAction.StatusChanged(false, error.Message, true));
+                if (IsSelectedOwner(owner))
+                {
+                    Store.Dispatch(new ContainerShellAction.CommandEchoesCleared());
+                    Store.Dispatch(new ContainerShellAction.StatusChanged(false, error.Message, true));
+                }
             }, token).ConfigureAwait(false);
         }
         finally { lock (_queueGate) { owner.Pending = null; } }
+    }
+
+    private async Task WriteTerminalOutputAsync(ExecOwner owner, string text)
+    {
+        var frame = new TerminalOutputFrame(owner.TerminalSession, text);
+        await _terminalOutput.Writer.WriteAsync(frame, owner.Cancellation.Token).ConfigureAwait(false);
+        await frame.Parsed.WaitAsync(owner.Cancellation.Token).ConfigureAwait(false);
     }
 
     private async Task ProduceOutputAsync(ExecOwner owner, ChannelWriter<PendingChunk> writer, CancellationToken token)
@@ -312,8 +487,15 @@ public sealed class ContainerShellRuntime
     private async Task StopCurrentAsync(CancellationToken token)
     {
         ExecOwner? previous = null;
-        await OnUiAsync(() => { previous = _current; _current = null; ResetPending(); }, token).ConfigureAwait(false);
+        await OnUiAsync(() =>
+        {
+            previous = _current;
+            _current = null;
+            ResetPending();
+            if (!TerminalMode) Store.Dispatch(new ContainerShellAction.CommandEchoesCleared());
+        }, token).ConfigureAwait(false);
         if (previous is not null) await StopOwnerAsync(previous).ConfigureAwait(false);
+        if (TerminalMode) while (_terminalOutput.Reader.TryRead(out _)) { }
     }
 
     private static async Task StopOwnerAsync(ExecOwner owner)
@@ -339,6 +521,7 @@ public sealed class ContainerShellRuntime
     {
         Task work = _operations.ShutdownAsync();
         List<Exception> failures = [];
+        await OnUiAsync(() => Store.Dispatch(new ContainerShellAction.CommandEchoesCleared()), CancellationToken.None).ConfigureAwait(false);
         await _switchGate.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -353,7 +536,14 @@ public sealed class ContainerShellRuntime
         try { await work.ConfigureAwait(false); } catch (Exception error) { failures.Add(error); }
         try
         {
-            await OnUiAsync(() => Store.Dispatch(new ContainerShellAction.ClearAllHistory()), CancellationToken.None).ConfigureAwait(false);
+            Task terminalShutdown = Task.CompletedTask;
+            await OnUiAsync(() =>
+            {
+                Store.Dispatch(new ContainerShellAction.ClearAllHistory());
+                _terminalOutput.Writer.TryComplete();
+                terminalShutdown = TerminalShutdown?.Invoke() ?? Task.CompletedTask;
+            }, CancellationToken.None).ConfigureAwait(false);
+            await terminalShutdown.ConfigureAwait(false);
         }
         catch (Exception error) { failures.Add(error); }
         _switchGate.Dispose();
@@ -401,6 +591,7 @@ public sealed class ContainerShellRuntime
     private readonly record struct PendingChunk(long Generation, string Text);
     private sealed class ExecOwner(string id, IContainerExecSession port, long generation, CancellationToken ownerToken)
     {
+        internal long TerminalSession { get; } = generation;
         internal string Id { get; } = id;
         internal IContainerExecSession Port { get; } = port;
         internal long Generation { get; set; } = generation;
