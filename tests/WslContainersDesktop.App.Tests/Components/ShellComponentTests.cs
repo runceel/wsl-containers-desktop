@@ -40,7 +40,8 @@ public sealed class ShellComponentTests
             .AddSingleton(new ApplicationWindowLifetime(() => Task.CompletedTask,
                 (_, error) => Task.FromException(error), (_, error) => throw error))
             .AddSingleton(navigation).AddSingleton(dashboard).AddSingleton(list).AddSingleton(details)
-            .AddSingleton(logs).AddSingleton(shell).AddSingleton(images).AddSingleton(volumes)
+            .AddSingleton(logs).AddSingleton(shell).AddKeyedSingleton<ContainerShellRuntime>("terminal", shell)
+            .AddSingleton(images).AddSingleton(volumes)
             .AddSingleton(networks).AddSingleton(settings).AddSingleton<ContainerAuxiliaryWindowManager>()
             .BuildServiceProvider();
         var layouts = new Microsoft.UI.Xaml.ResourceDictionary();

@@ -15,7 +15,8 @@ namespace WslContainersDesktop_App.Components;
 public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerDetailsRuntime details,
     ContainerLogsRuntime logs, ContainerShellRuntime shell, TableColumnLayout layout,
     Func<string, string> resource, Func<Container, Task<bool>> confirmDelete,
-    Action openLogsWindow, Action openShellWindow, Func<ContainerBulkRequest, Task<bool>>? confirmBulkStop = null) : Component
+    Action openLogsWindow, Action openShellWindow, Func<ContainerBulkRequest, Task<bool>>? confirmBulkStop = null,
+    Func<Container, Task>? openSimpleShell = null, Func<Container, Task>? openTerminal = null) : Component
 {
     private readonly ControlledTextInput _search = new(
         () => runtime.Store.GetSnapshot().SearchText,
@@ -53,11 +54,12 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
                     Cell(row.CreatedAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm")),
                 ],
                 row => Component<ContainerActionsComponent, ContainerActionsProps>(
-                    new(row, state.PendingOperations.GetValueOrDefault(row.Id), runtime, details, logs, shell, resource, confirmDelete, state.IsBulkRunning)),
+                    new(row, state.PendingOperations.GetValueOrDefault(row.Id), runtime, details, logs, shell, resource, confirmDelete,
+                        state.IsBulkRunning, openSimpleShell, openTerminal)),
                 "LstContainers", splitters,
                 splitters.Select(id => resource($"{id}.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name")).ToArray()));
         Element panel = Component<ContainerPanelsComponent, ContainerPanelsProps>(
-            new(details, logs, shell, resource, openLogsWindow, openShellWindow));
+            new(details, logs, shell, resource, openLogsWindow, openShellWindow, openTerminal));
         return Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto, GridSize.Star()],
                 Border(Grid(columns: [GridSize.Px(4), GridSize.Star(), GridSize.Auto], rows: [GridSize.Auto],
                         Border(TextBlock("")).ApplyStyle("WslContainersHeaderAccentStyle").Grid(row: 0, column: 0),
@@ -117,7 +119,7 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
 
 /// <summary>Shared sessions and native window actions for the auxiliary column.</summary>
 public sealed record ContainerPanelsProps(ContainerDetailsRuntime Details, ContainerLogsRuntime Logs, ContainerShellRuntime Shell,
-    Func<string, string> Resource, Action OpenLogsWindow, Action OpenShellWindow);
+    Func<string, string> Resource, Action OpenLogsWindow, Action OpenShellWindow, Func<Container, Task>? OpenTerminal = null);
 
 /// <summary>Keeps auxiliary output updates outside the container table's render lifetime.</summary>
 public sealed class ContainerPanelsComponent : Component<ContainerPanelsProps>
@@ -131,7 +133,13 @@ public sealed class ContainerPanelsComponent : Component<ContainerPanelsProps>
         return Factories.ScrollViewer(VStack(16,
                 Component<ContainerDetailsComponent, ContainerDetailsProps>(new(Props.Details, Props.Resource)),
                 Component<ContainerShellComponent, ContainerShellProps>(
-                    new(Props.Shell, Props.Resource, Props.Shell.CloseAsync, Props.OpenShellWindow)),
+                    new(Props.Shell, Props.Resource, Props.Shell.CloseAsync, Props.OpenShellWindow,
+                        Props.OpenTerminal is null ? null : () =>
+                        {
+                            ContainerShellState state = Props.Shell.Store.GetSnapshot();
+                            return state.SelectedId is { } id ? Props.OpenTerminal(new Container(id, state.SelectedName ?? id,
+                                "", ContainerState.Running, DateTimeOffset.UnixEpoch)) : Task.CompletedTask;
+                        })),
                 Component<ContainerLogsComponent, ContainerLogsProps>(
                     new(Props.Logs, Props.Resource, Props.Logs.CloseAsync, Props.OpenLogsWindow))))
             .Width(420).IsVisible(details.IsVisible || logs.IsVisible || shell.IsVisible)
@@ -142,7 +150,8 @@ public sealed class ContainerPanelsComponent : Component<ContainerPanelsProps>
 /// <summary>Immutable row inputs for ID-dispatched container actions.</summary>
 public sealed record ContainerActionsProps(Container Row, ContainerRowOperation Operation,
     ContainerListRuntime List, ContainerDetailsRuntime Details, ContainerLogsRuntime Logs, ContainerShellRuntime Shell,
-    Func<string, string> Resource, Func<Container, Task<bool>> ConfirmDelete, bool IsBulkRunning = false);
+    Func<string, string> Resource, Func<Container, Task<bool>> ConfirmDelete, bool IsBulkRunning = false,
+    Func<Container, Task>? OpenSimpleShell = null, Func<Container, Task>? OpenTerminal = null);
 
 /// <summary>Owns the small native menu adapter needed to preserve menu-item AutomationIds.</summary>
 public sealed class ContainerActionsComponent : Component<ContainerActionsProps>
@@ -183,13 +192,16 @@ public sealed class ContainerActionsComponent : Component<ContainerActionsProps>
                     if (_items.Count == 0)
                     {
                         Add("MenuDetails", () => Props.Details.RunFromUiAsync(() => Props.Details.OpenAsync(Props.Row.Id)));
-                        Add("MenuShell", () => Props.Shell.RunFromUiAsync(() =>
-                            Props.Shell.OpenAsync(Props.Row.Id, Props.Details.Store.GetSnapshot().Detail)));
+                        Add("MenuShell", () => Props.OpenSimpleShell is { } open ? open(Props.Row) : Props.Shell.RunFromUiAsync(async () =>
+                        {
+                            await Props.Shell.RequestOpenAsync(Props.Row, (_, _) => Task.FromResult(false));
+                        }));
                         Add("MenuLogs", () => Props.Logs.RunFromUiAsync(() => Props.Logs.OpenAsync(Props.Row.Id)));
                         Add("MenuRestart", () => Props.List.RunFromUiAsync(() => Props.List.RestartAsync(Props.Row.Id)));
                         Add("MenuDelete", DeleteAsync);
+                        Add("MenuTerminal", () => Props.OpenTerminal?.Invoke(Props.Row) ?? Task.CompletedTask);
                     }
-                    string[] names = ["MenuDetails", "MenuShell", "MenuLogs", "MenuRestart", "MenuDelete"];
+                    string[] names = ["MenuDetails", "MenuShell", "MenuLogs", "MenuRestart", "MenuDelete", "MenuTerminal"];
                     for (int index = 0; index < names.Length; index++)
                     {
                         MenuFlyoutItem item = _items[index].Item;
@@ -198,6 +210,7 @@ public sealed class ContainerActionsComponent : Component<ContainerActionsProps>
                     }
                     _items[3].Item.Visibility = running && !busy ? Visibility.Visible : Visibility.Collapsed;
                     _items[4].Item.Visibility = stopped && !busy ? Visibility.Visible : Visibility.Collapsed;
+                    _items[5].Item.Visibility = Props.OpenTerminal is null ? Visibility.Collapsed : Visibility.Visible;
                     if (_button is not null && _button != button && _button.Flyout == _menu) _button.Flyout = null;
                     _button = button;
                     button.Flyout = _menu;

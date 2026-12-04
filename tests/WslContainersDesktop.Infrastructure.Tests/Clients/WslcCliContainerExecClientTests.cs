@@ -9,6 +9,15 @@ namespace WslContainersDesktop.Infrastructure.Tests.Clients;
 public sealed class WslcCliContainerExecClientTests
 {
     [TestMethod]
+    public async Task OpenExecSessionAsync_SimpleShell_UsesStdinWithoutTtyOrTerminalEscapes()
+    {
+        var runner = new FakeWslcCliRunner { ExecSession = new FakeContainerExecSession() };
+        await new WslcCliContainerExecClient(runner, terminalMode: false).OpenExecSessionAsync("simple");
+        CollectionAssert.AreEqual(new[] { "container", "exec", "-i", "simple", "/bin/sh" },
+            runner.OpenInteractiveCalls[0].ToList());
+    }
+
+    [TestMethod]
     public async Task OpenExecSessionAsync_CliArguments_RequestContainerTtyAndTerminalEnvironment()
     {
         // Arrange

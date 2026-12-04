@@ -262,7 +262,7 @@
     <value>Details</value>
   </data>
   <data name="BtnShell.Content" xml:space="preserve">
-    <value>Shell</value>
+    <value>Simple shell</value>
   </data>
   <data name="BtnMoreActions.Content" xml:space="preserve">
     <value>…</value>
@@ -271,7 +271,7 @@
     <value>Details</value>
   </data>
   <data name="MenuShell.Text" xml:space="preserve">
-    <value>Shell</value>
+    <value>Simple shell</value>
   </data>
   <data name="MenuLogs.Text" xml:space="preserve">
     <value>Logs</value>
@@ -310,13 +310,13 @@
     <value>Close</value>
   </data>
   <data name="TxtShellPanelTitle.Text" xml:space="preserve">
-    <value>Container shell</value>
+    <value>Simple shell</value>
   </data>
   <data name="BtnOpenShellWindow.Content" xml:space="preserve">
     <value>Open terminal</value>
   </data>
   <data name="BtnCloseShell.Content" xml:space="preserve">
-    <value>Close shell</value>
+    <value>Disconnect</value>
   </data>
   <data name="TxtShellCommand.Header" xml:space="preserve">
     <value>Command</value>
@@ -328,13 +328,13 @@
     <value>Container logs</value>
   </data>
   <data name="ShellWindow.Title" xml:space="preserve">
-    <value>Container shell</value>
+    <value>Terminal — Hakonexa</value>
   </data>
   <data name="LogsWindowTitleBar.Title" xml:space="preserve">
     <value>Container logs</value>
   </data>
   <data name="ShellWindowTitleBar.Title" xml:space="preserve">
-    <value>Container shell</value>
+    <value>Terminal — Hakonexa</value>
   </data>
   <data name="ImagesPageTitle.Text" xml:space="preserve">
     <value>Images</value>
@@ -732,4 +732,16 @@
   <data name="TerminalPasteConfirm" xml:space="preserve"><value>Paste</value></data>
   <data name="TerminalPasteCancel" xml:space="preserve"><value>Cancel</value></data>
   <data name="TerminalPasteTooLarge" xml:space="preserve"><value>Paste is limited to 262,144 characters.</value></data>
+  <data name="SimpleShellModeName" xml:space="preserve"><value>Simple shell</value></data>
+  <data name="TerminalModeName" xml:space="preserve"><value>Terminal</value></data>
+  <data name="MenuTerminal.Text" xml:space="preserve"><value>Terminal</value></data>
+  <data name="ShellUnnamedTarget" xml:space="preserve"><value>Container</value></data>
+  <data name="ShellConnecting" xml:space="preserve"><value>Connecting…</value></data>
+  <data name="ShellConnected" xml:space="preserve"><value>Connected</value></data>
+  <data name="ShellDisconnected" xml:space="preserve"><value>Disconnected</value></data>
+  <data name="ShellIndependentConnections" xml:space="preserve"><value>Simple shell and Terminal use separate connections. Working directory, environment variables, and running commands are not shared.</value></data>
+  <data name="TerminalHideDescription" xml:space="preserve"><value>Hide or × keeps this connection and screen while another Hakonexa window remains. Closing the last window ends both shell connections.</value></data>
+  <data name="ShellSwitchTitle" xml:space="preserve"><value>Switch {0} target?</value></data>
+  <data name="ShellSwitchMessage" xml:space="preserve"><value>Disconnect {0} ({1}) and connect to {2} ({3}) in {4}? Commands running in this connection will be interrupted. The other shell mode is not affected.</value></data>
+  <data name="ShellSwitchConfirm" xml:space="preserve"><value>Disconnect and switch</value></data>
 </root>

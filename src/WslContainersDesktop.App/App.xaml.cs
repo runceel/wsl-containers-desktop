@@ -58,7 +58,12 @@ public partial class App : Application
         services.AddSingleton<IContainerQueryClient, WslcCliContainerQueryClient>();
         services.AddSingleton<IContainerLifecycleClient, WslcCliContainerLifecycleClient>();
         services.AddSingleton<IContainerLogClient, WslcCliContainerLogClient>();
-        services.AddSingleton<IContainerExecClient, WslcCliContainerExecClient>();
+        services.AddSingleton<IContainerExecClient>(_ => new WslcCliContainerExecClient(
+            new WslcCliRunner(new WslcProcessFactory(usePseudoConsole: false)), terminalMode: false));
+        services.AddKeyedSingleton<IContainerManagementService>("terminal", (provider, _) => new ContainerManagementService(
+            provider.GetRequiredService<IContainerQueryClient>(), provider.GetRequiredService<IContainerLifecycleClient>(),
+            provider.GetRequiredService<IContainerLogClient>(), new WslcCliContainerExecClient(provider.GetRequiredService<IWslcCliRunner>()),
+            provider.GetRequiredService<IContainerStatsClient>()));
         services.AddSingleton<IContainerStatsClient, WslcCliContainerStatsClient>();
         services.AddSingleton<IImageRuntimeClient, WslcCliImageRuntimeClient>();
         services.AddSingleton<IVolumeRuntimeClient, WslcCliVolumeRuntimeClient>();
@@ -84,8 +89,9 @@ public partial class App : Application
         services.AddSingleton<ContainerListRuntime>();
         services.AddSingleton<ContainerDetailsRuntime>();
         services.AddSingleton<ContainerLogsRuntime>();
-        services.AddSingleton(provider => new ContainerShellRuntime(
-            provider.GetRequiredService<IContainerManagementService>(),
+        services.AddSingleton<ContainerShellRuntime>();
+        services.AddKeyedSingleton<ContainerShellRuntime>("terminal", (provider, _) => new ContainerShellRuntime(
+            provider.GetRequiredKeyedService<IContainerManagementService>("terminal"),
             provider.GetRequiredService<IUiDispatcher>(), terminalMode: true));
         services.AddSingleton<ImagesRuntime>();
         services.AddSingleton<VolumesRuntime>();
@@ -97,13 +103,17 @@ public partial class App : Application
             provider.GetRequiredService<ContainerDetailsRuntime>().ShutdownAsync(),
             provider.GetRequiredService<ContainerLogsRuntime>().ShutdownAsync(),
             provider.GetRequiredService<ContainerShellRuntime>().ShutdownAsync(),
+            provider.GetRequiredKeyedService<ContainerShellRuntime>("terminal").ShutdownAsync(),
             provider.GetRequiredService<ImagesRuntime>().ShutdownAsync(),
             provider.GetRequiredService<VolumesRuntime>().ShutdownAsync(),
             provider.GetRequiredService<NetworksRuntime>().ShutdownAsync(),
             provider.GetRequiredService<SettingsRuntime>().ShutdownAsync()), ReportShutdownFailureAsync, ReportShutdownFallback));
 
         // Popout ownership outlives mounted screen interop.
-        services.AddSingleton<ContainerAuxiliaryWindowManager>();
+        services.AddSingleton(provider => new ContainerAuxiliaryWindowManager(
+            provider.GetRequiredService<ContainerLogsRuntime>(),
+            provider.GetRequiredKeyedService<ContainerShellRuntime>("terminal"),
+            provider.GetRequiredService<ApplicationWindowLifetime>()));
 
         return services.BuildServiceProvider();
     }
@@ -142,7 +152,8 @@ public partial class App : Application
                 services.GetRequiredService<ContainerLogsRuntime>(), services.GetRequiredService<ContainerShellRuntime>(),
                 (TableColumnLayout)resources[TableColumnLayoutCatalog.ContainersResourceKey], resource,
                 services.GetRequiredService<ContainerAuxiliaryWindowManager>().ShowLogsWindow,
-                services.GetRequiredService<ContainerAuxiliaryWindowManager>().ShowShellWindow)),
+                services.GetRequiredService<ContainerAuxiliaryWindowManager>().ShowShellWindow,
+                services.GetRequiredKeyedService<ContainerShellRuntime>("terminal"))),
             [NavigationPageKey.Images] = () => Screen(() => new ImagesScreenHost(services.GetRequiredService<ImagesRuntime>(),
                 (TableColumnLayout)resources[TableColumnLayoutCatalog.ImagesResourceKey], resource)),
             [NavigationPageKey.Volumes] = () => Screen(() => new VolumesScreenHost(services.GetRequiredService<VolumesRuntime>(),

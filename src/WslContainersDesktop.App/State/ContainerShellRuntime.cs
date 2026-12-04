@@ -18,6 +18,7 @@ public sealed class ContainerShellRuntime
     private readonly IUiDispatcher _dispatcher;
     private readonly RuntimeOperations _operations = new();
     private readonly SemaphoreSlim _switchGate = new(1, 1);
+    private readonly SemaphoreSlim _requestGate = new(1, 1);
     private readonly object _stateGate = new();
     private readonly object _queueGate = new();
     private readonly object _shutdownGate = new();
@@ -110,7 +111,70 @@ public sealed class ContainerShellRuntime
     public Task OpenAsync(string id, ContainerDetail? knownDetail = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(id);
-        return RunAsync(token => OpenCoreAsync(id, knownDetail, token));
+        return RunAsync(token => OpenCoreAsync(id, knownDetail, token, knownDetail?.Name));
+    }
+    /// <summary>Validates an interactive target request before asking permission to replace this mode's connection.</summary>
+    public async Task<bool> RequestOpenAsync(Container target, Func<ContainerShellState, Container, Task<bool>> confirmSwitch)
+    {
+        bool accepted = false;
+        await RunAsync(async token =>
+        {
+            await _requestGate.WaitAsync(token).ConfigureAwait(false);
+            long generation = 0;
+            try
+            {
+                await OnUiAsync(() => generation = _generation, token).ConfigureAwait(false);
+                ExecOwner? owner = GetCurrent();
+                if (target.State == ContainerState.Running && owner?.Id == target.Id &&
+                    !owner.Port.IsClosed && owner.ReaderTask is { IsCompleted: false })
+                {
+                    await OnUiAsync(() =>
+                    {
+                        Store.Dispatch(new ContainerShellAction.VisibilityChanged(true));
+                        Store.Dispatch(new ContainerShellAction.TargetNamed(target.Name));
+                        Store.Dispatch(new ContainerShellAction.StatusChanged(true, Connected));
+                    }, token).ConfigureAwait(false);
+                    accepted = true;
+                    return;
+                }
+                async Task<bool> ValidateAsync()
+                {
+                    IReadOnlyList<Container> rows = await _service.GetContainersAsync(token).ConfigureAwait(false);
+                    if (!IsCurrent(generation)) return false;
+                    Container? latest = rows.FirstOrDefault(row => row.Id == target.Id);
+                    if (latest?.State == ContainerState.Running) return true;
+                    await OnUiAsync(() =>
+                    {
+                        if (IsCurrent(generation))
+                            Store.Dispatch(new ContainerShellAction.RequestRejected(latest is null
+                                ? $"Container '{target.Name}' ({target.Id}) is no longer available." : $"{target.Name}: {Stopped}"));
+                    }, token).ConfigureAwait(false);
+                    return false;
+                }
+                if (!await ValidateAsync().ConfigureAwait(false) || !IsCurrent(generation)) return;
+                ContainerShellState current = Store.GetSnapshot();
+                if (owner is not null && !owner.Port.IsClosed && owner.Id != target.Id)
+                {
+                    Task<bool>? confirmation = null;
+                    await OnUiAsync(() => confirmation = confirmSwitch(current, target), token).ConfigureAwait(false);
+                    if (!await confirmation!.WaitAsync(token).ConfigureAwait(false) || !IsCurrent(generation)) return;
+                    if (!await ValidateAsync().ConfigureAwait(false) || !IsCurrent(generation)) return;
+                }
+                await OpenCoreAsync(target.Id, null, token, target.Name).ConfigureAwait(false);
+                accepted = true;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+            catch (Exception error)
+            {
+                if (token.IsCancellationRequested) throw;
+                await OnUiAsync(() =>
+                {
+                    if (IsCurrent(generation)) Store.Dispatch(new ContainerShellAction.RequestRejected(error.Message));
+                }, token).ConfigureAwait(false);
+            }
+            finally { _requestGate.Release(); }
+        }).ConfigureAwait(false);
+        return accepted;
     }
     /// <summary>Hides the inline panel without closing the session.</summary>
     public Task HideAsync() => RunAsync(token =>
@@ -157,7 +221,7 @@ public sealed class ContainerShellRuntime
     /// <summary>Observes UI work with the terminal owner's error boundary.</summary>
     public Task RunFromUiAsync(Func<Task> operation) => _operations.RunFromUiAsync(operation);
 
-    private async Task OpenCoreAsync(string id, ContainerDetail? knownDetail, CancellationToken token)
+    private async Task OpenCoreAsync(string id, ContainerDetail? knownDetail, CancellationToken token, string? name = null)
     {
         long generation = 0;
         long errorRevision = 0;
@@ -165,7 +229,7 @@ public sealed class ContainerShellRuntime
         {
             generation = ++_generation;
             ResetPending();
-            Store.Dispatch(new ContainerShellAction.Opening(id));
+            Store.Dispatch(new ContainerShellAction.Opening(id, name));
             errorRevision = Store.GetSnapshot().ErrorRevision;
             if (_current?.Id == id && _current.IsSending) Store.Dispatch(new ContainerShellAction.SendStarted());
         }, token).ConfigureAwait(false);

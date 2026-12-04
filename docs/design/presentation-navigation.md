@@ -26,7 +26,10 @@ PresentationはMicrosoft.UI.ReactorのComponent/HooksでShellと6画面を構築
 - MainWindowはMica、48px TitleBar、iconとReactor rootを保持するWinUI hostである。
   Window終了時はrootの購読を解放する。画面hostやpopoutの破棄を、
   shared runtime/reader/execの終了と同一視しない。
-- LogsのpopoutとShell専用Windowにも同じsessionを渡す。補助Window managerはroute寿命と独立したsingletonである。
+- Logsのpopoutはログsessionを共有する。Shell専用Windowには、メインの簡易シェルとは独立した
+  terminal sessionを渡す。各モードの対象切替には名前/IDを示す明示承認を必要とする。
+  補助Window managerはroute寿命と独立したsingletonである
+  （[ADR-0028](../adr/0028-separate-simple-shell-and-terminal-connections.md)）。
   非同期終了はruntime ownerが追跡し、Hookの同期cleanupでは待機しない。
 - Application寿命のownerが通常のnative Closeとpopout内Closeを一元管理する。
   他の表示Windowが残る間、ShellのClose/Hideは同じWindowを非表示にして端末状態を保持する。

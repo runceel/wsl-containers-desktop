@@ -27,6 +27,63 @@ public sealed class ContainersComponentTests
     public TestContext TestContext { get; set; } = null!;
 
     [UITestMethod]
+    public Task Page_SimpleAndTerminalTargets_AreIndependentAndSwitchDialogCancelPreservesBoth() => RunOnUIThreadAsync(async () =>
+    {
+        Container alpha = Row(ContainerState.Running), beta = alpha with { Id = "b", Name = "beta" };
+        var simplePort = new FakeContainerExecSession();
+        var terminalPort = new FakeContainerExecSession();
+        var replacement = new FakeContainerExecSession();
+        var service = new FakeContainerManagementService { DefaultContainers = [alpha, beta] };
+        service.OpenExecSessionResults.Enqueue(simplePort);
+        service.OpenExecSessionResults.Enqueue(terminalPort);
+        service.OpenExecSessionResults.Enqueue(replacement);
+        await using var sessions = new Sessions(service);
+        var terminal = new ContainerShellRuntime(service, terminalMode: true);
+        Dictionary<string, string> resources = XDocument.Load(Pages.ContainersResourceTests.FindResourcesFile())
+            .Descendants("data").ToDictionary(entry => entry.Attribute("name")!.Value, entry => entry.Element("value")!.Value);
+        int shown = 0;
+        using var fixture = new PageFixture(sessions, key => resources[key], terminal, () => shown++);
+        try
+        {
+            await UntilAsync(() => Find<Button>(fixture.Page, "BtnMoreActions_a")?.Flyout is MenuFlyout);
+            Button first = Find<Button>(fixture.Page, "BtnMoreActions_a")!;
+            Button second = Find<Button>(fixture.Page, "BtnMoreActions_b")!;
+            await InvokeMenuAsync(first, "MenuShell_a", () => sessions.Shell.Store.GetSnapshot().IsConnected);
+            await UntilAsync(() => Find<TextBox>(fixture.Page, "TxtShellCommand") is not null);
+            Find<TextBox>(fixture.Page, "TxtShellCommand")!.Text = "keep draft";
+            Assert.IsTrue(Find<TextBlock>(fixture.Page, "TxtShellPanelTitle")!.Text.Contains("alpha (a)"));
+            await InvokeMenuAsync(second, "MenuTerminal_b", () => shown == 1);
+            Assert.AreEqual("b", terminal.Store.GetSnapshot().SelectedId);
+            Assert.AreEqual("a", sessions.Shell.Store.GetSnapshot().SelectedId);
+            Assert.AreEqual(0, simplePort.CloseCount);
+            ContainerShellState before = terminal.Store.GetSnapshot();
+            ContentDialog? SwitchDialog() => VisualTreeHelper.GetOpenPopupsForXamlRoot(fixture.Page.XamlRoot)
+                .Select(popup => Find<ContentDialog>(popup.Child, "ShellSwitchConfirmationDialog")).FirstOrDefault(dialog => dialog is not null);
+            await InvokeMenuAsync(first, "MenuTerminal_a", () => SwitchDialog() is not null);
+            ContentDialog dialog = SwitchDialog()!;
+            Assert.AreEqual(ContentDialogButton.Close, dialog.DefaultButton);
+            Assert.AreEqual("Disconnect and switch", dialog.PrimaryButtonText);
+            StringAssert.Contains(dialog.Content.ToString(), "beta (b)");
+            StringAssert.Contains(dialog.Content.ToString(), "alpha (a)");
+            await PressDialogButtonAsync(dialog, "CloseButton");
+            Assert.AreSame(before, terminal.Store.GetSnapshot());
+            Assert.AreEqual("keep draft", sessions.Shell.Store.GetSnapshot().CommandText);
+            Assert.AreEqual(0, terminalPort.CloseCount);
+            await InvokeMenuAsync(first, "MenuTerminal_a", () => SwitchDialog() is not null);
+            await PressDialogButtonAsync(SwitchDialog()!, "PrimaryButton");
+            await UntilAsync(() => terminal.Store.GetSnapshot().SelectedId == "a" && shown == 2);
+            Assert.AreEqual(1, terminalPort.CloseCount);
+            Assert.AreEqual(0, simplePort.CloseCount);
+            Assert.AreEqual("keep draft", Find<TextBox>(fixture.Page, "TxtShellCommand")!.Text);
+            Invoke(Find<Button>(fixture.Page, "BtnCloseShell")!);
+            await UntilAsync(() => simplePort.CloseCount == 1);
+            Assert.AreEqual(0, replacement.CloseCount);
+        }
+        finally { await terminal.ShutdownAsync(); }
+        Assert.AreEqual(1, replacement.CloseCount);
+    });
+
+    [UITestMethod]
     public Task Integration_ListBatchWithLogsAndShell_PreservesSharedEditorsKeyedSourceAndIndependentWork() => RunOnUIThreadAsync(async () =>
     {
         var exec = new FakeContainerExecSession { SendGate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
@@ -442,9 +499,9 @@ public sealed class ContainersComponentTests
         await UntilAsync(() => Find<Button>(fixture.Host, "BtnMoreActions_a")?.Flyout is MenuFlyout);
         Button more = Find<Button>(fixture.Host, "BtnMoreActions_a")!;
         MenuFlyout menu = (MenuFlyout)more.Flyout;
-        CollectionAssert.AreEqual(new[] { "MenuDetails_a", "MenuShell_a", "MenuLogs_a", "MenuRestart_a", "MenuDelete_a" },
+        CollectionAssert.AreEqual(new[] { "MenuDetails_a", "MenuShell_a", "MenuLogs_a", "MenuRestart_a", "MenuDelete_a", "MenuTerminal_a" },
             menu.Items.Select(AutomationProperties.GetAutomationId).ToArray());
-        CollectionAssert.AreEqual(new[] { "Details", "Shell", "Logs", "Restart", "Delete" }
+        CollectionAssert.AreEqual(new[] { "Details", "Shell", "Logs", "Restart", "Delete", "Terminal" }
             .Select(name => $"localized:Menu{name}.Text").ToArray(),
             menu.Items.Cast<MenuFlyoutItem>().Select(item => item.Text).ToArray());
         Assert.AreEqual(Visibility.Collapsed, menu.Items[3].Visibility);
@@ -488,12 +545,12 @@ public sealed class ContainersComponentTests
             await UntilAsync(() => Find<Button>(fixture.Host, "BtnMoreActions_a")?.Flyout is MenuFlyout);
             await InvokeMenuAsync(Find<Button>(fixture.Host, "BtnMoreActions_a")!, "MenuShell_a", () => true);
             await UntilAsync(() => sessions.Shell.Store.GetSnapshot().IsError);
-            Assert.IsFalse(sessions.Shell.Store.GetSnapshot().IsConnected);
+            Assert.AreEqual(connected, sessions.Shell.Store.GetSnapshot().IsConnected);
             Assert.IsTrue(sessions.Shell.Store.GetSnapshot().IsVisible);
-            Assert.AreEqual("This container is stopped. Start it before opening a shell.",
-                sessions.Shell.Store.GetSnapshot().StatusMessage);
+            StringAssert.Contains(sessions.Shell.Store.GetSnapshot().StatusMessage,
+                "This container is stopped. Start it before opening a shell.");
             Assert.HasCount(connected ? 1 : 0, service.OpenExecSessionCalls);
-            Assert.AreEqual(connected ? 1 : 0, exec.CloseCount);
+            Assert.AreEqual(0, exec.CloseCount);
         }
     });
 
@@ -627,11 +684,13 @@ public sealed class ContainersComponentTests
         private readonly Window _window;
         internal ContainersScreenHost Page { get; }
         internal Border Surface { get; } = new();
-        internal PageFixture(Sessions sessions, Func<string, string>? resource = null)
+        internal PageFixture(Sessions sessions, Func<string, string>? resource = null,
+            ContainerShellRuntime? terminal = null, Action? showTerminal = null)
         {
             Page = new(sessions.List, sessions.Details, sessions.Logs, sessions.Shell,
                 TableColumnLayoutCatalog.Create(TableLayoutPreset.Containers),
-                resource ?? (key => key == "BtnMoreActions.Content" ? "\u2026" : $"localized:{key}"), () => { }, () => { });
+                resource ?? (key => key == "BtnMoreActions.Content" ? "\u2026" : $"localized:{key}"),
+                () => { }, showTerminal ?? (() => { }), terminal);
             Surface.Child = Page;
             _window = new Window { Content = Surface };
             _window.Activate();

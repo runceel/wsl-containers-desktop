@@ -17,7 +17,9 @@ public sealed class RuntimeClientRegistrationSourceTests
         StringAssert.Contains(sourceText, "services.AddSingleton<IContainerQueryClient, WslcCliContainerQueryClient>();");
         StringAssert.Contains(sourceText, "services.AddSingleton<IContainerLifecycleClient, WslcCliContainerLifecycleClient>();");
         StringAssert.Contains(sourceText, "services.AddSingleton<IContainerLogClient, WslcCliContainerLogClient>();");
-        StringAssert.Contains(sourceText, "services.AddSingleton<IContainerExecClient, WslcCliContainerExecClient>();");
+        StringAssert.Contains(sourceText, "services.AddSingleton<IContainerExecClient>(_ => new WslcCliContainerExecClient(");
+        StringAssert.Contains(sourceText, "new WslcProcessFactory(usePseudoConsole: false)");
+        StringAssert.Contains(sourceText, "services.AddKeyedSingleton<ContainerShellRuntime>(\"terminal\"");
         StringAssert.Contains(sourceText, "services.AddSingleton<IContainerStatsClient, WslcCliContainerStatsClient>();");
         StringAssert.Contains(sourceText, "services.AddSingleton<IImageRuntimeClient, WslcCliImageRuntimeClient>();");
         StringAssert.Contains(sourceText, "services.AddSingleton<IVolumeRuntimeClient, WslcCliVolumeRuntimeClient>();");

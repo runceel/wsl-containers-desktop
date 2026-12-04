@@ -33,24 +33,37 @@ The managed platform, WSL Containers, is still in Public Preview, so runtime beh
 APIs may change. See [`docs/reference/wsl-containers-platform.md`](docs/reference/wsl-containers-platform.md)
 for the current platform notes and primary references.
 
-## Container terminal
+## Simple shell and Terminal
 
-Shell uses the existing `wslc` backend with a real container TTY (`exec -it`),
+From a container row's **…** menu, choose **Simple shell** for a command textbox
+and output in the main window, or **Terminal** for an interactive terminal window.
+The simple shell retains its Enter handling and process-only command history.
+**Open terminal** in the simple shell opens a separate connection to that target.
+The two modes do **not** share working directory, environment variables, or running
+commands. Opening, hiding, or disconnecting one mode does not stop the other.
+
+Each mode reuses its own live connection to the same target. Selecting another
+target asks you to **Disconnect and switch**, showing both container names and IDs;
+Cancel keeps the existing connection, input, and output. Stopped or missing targets
+are rejected before disconnecting the current session where possible. If connection
+fails after an approved switch, the old session is not restored.
+
+Terminal uses the existing `wslc` backend with a real container TTY (`exec -it`),
 ConPTY, and a locally bundled xterm.js renderer. It requires the **Microsoft Edge
 WebView2 Evergreen Runtime**; a missing runtime is reported rather than silently
-falling back to the old line-input interface. No CDN or Node.js runtime is needed.
+falling back to the independent simple shell. No CDN or Node.js runtime is needed.
 After a renderer/runtime failure, resolve the reported error and restart Hakonexa
 before reconnecting; the failed renderer cannot silently continue the exec.
 
 Type directly into the terminal. The container shell handles arrows, Tab, and
 history; Ctrl+C interrupts and Ctrl+D sends EOF. Ctrl+Shift+C copies the selection,
 Ctrl+Shift+V requests a confirmed paste, and Ctrl+Shift+Escape leaves the terminal.
-The main panel shows connection status and **Open terminal**. Interaction takes
-place in one dedicated window using the standard WinUI WebView2 control.
+The terminal window and its header show the target name, short ID, and purpose.
+Interaction takes place in one dedicated window using the standard WinUI WebView2 control.
 While another application window remains, closing or hiding the terminal preserves
-the same window, parser, screen, and exec for reopening; **Close shell** disconnects
+the same window, parser, screen, and exec for reopening; **Disconnect** disconnects
 the exec. Closing the last visible Hakonexa window shuts down all sessions and
-closes hidden windows too. Hakonexa does not record command history, but the shell
+closes hidden windows too. Hakonexa does not record Terminal command history, but the shell
 may save it inside the container.
 
 The pinned xterm.js/fit addon and their MIT notices are committed under

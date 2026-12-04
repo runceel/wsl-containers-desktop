@@ -15,7 +15,8 @@ public sealed class ContainerAuxiliaryWindowManagerSourceTests
         // Assert: LogsWindow/ShellWindowはContainersPageのNavigateのたびに参照が切れないよう、
         // アプリケーションライフタイムのSingletonとして登録されている必要がある
         // (rubber-duckレビュー指摘: ウィンドウ参照をページのフィールドで持つと追跡が切れる)。
-        StringAssert.Contains(sourceText, "services.AddSingleton<ContainerAuxiliaryWindowManager>();");
+        StringAssert.Contains(sourceText, "services.AddSingleton(provider => new ContainerAuxiliaryWindowManager(");
+        StringAssert.Contains(sourceText, "provider.GetRequiredKeyedService<ContainerShellRuntime>(\"terminal\")");
     }
 
     [TestMethod]

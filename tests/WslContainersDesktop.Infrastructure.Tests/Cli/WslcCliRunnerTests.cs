@@ -7,6 +7,27 @@ namespace WslContainersDesktop.Infrastructure.Tests.Cli;
 public sealed class WslcCliRunnerTests
 {
     [TestMethod]
+    public async Task PipeSession_FirstCommand_WritesExactUtf8WithoutBom()
+    {
+        string executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+            @"WindowsPowerShell\v1.0\powershell.exe");
+        const string script = "$s=[Console]::OpenStandardInput();$b=New-Object System.Collections.Generic.List[byte];"
+            + "do{$v=$s.ReadByte();if($v -ge 0){$b.Add([byte]$v)}}while($v -ge 0 -and $v -ne 10);"
+            + "[Console]::Write([BitConverter]::ToString($b.ToArray()))";
+        var runner = new WslcCliRunner(new WslcProcessFactory(usePseudoConsole: false), executable);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var session = await runner.OpenInteractiveAsync(["-NoProfile", "-NonInteractive", "-Command", script], timeout.Token);
+        try
+        {
+            await session.SendCommandAsync("echo 日本", timeout.Token);
+            var output = new System.Text.StringBuilder();
+            await foreach (string chunk in session.ReadOutputAsync(timeout.Token)) output.Append(chunk);
+            Assert.AreEqual("65-63-68-6F-20-E6-97-A5-E6-9C-AC-0A", output.ToString());
+        }
+        finally { await session.CloseAsync(); }
+    }
+
+    [TestMethod]
     public async Task RunAsync_CommandWritesToStandardOutput_ReturnsExitCodeZeroAndStandardOutput()
     {
         // Arrange

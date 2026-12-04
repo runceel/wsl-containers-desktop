@@ -13,7 +13,8 @@ immutable session snapshotとpure reducer、非同期操作を所有するruntim
 | 一覧 | authoritative行と検索・状態filter・表示順のprojection、可視ID選択、単一batchと個別結果、ID単位のbusy、取得と起動・停止・再起動・削除 |
 | 詳細 | 選択中の詳細snapshot、表示、取得と選択世代 |
 | ログ | 選択、表示・pause・error、bounded出力、snapshot取得とlive reader |
-| シェル | 選択・busy・接続状態、exec・raw入力・resize・順序付き出力reader |
+| 簡易シェル | 選択・入力・メモリ履歴・busy・接続状態、非TTY execと行送信・結果reader |
+| ターミナル | 独立した選択・接続状態、PTY exec・raw入力・resize・順序付き出力reader |
 
 Page、Dashboardからの導線、popoutは同じsessionを共有する。
 Reactor hostとnative controlをsessionに含めず、行のrecycleや画面の再生成に
@@ -66,11 +67,19 @@ pause、clear、選択変更、closeで古い出力が再表示されない。
 clipboardのWinUI/WinRT処理はComponent側のhost境界に置き、runtimeへ渡すdelegateをfakeに
 差し替えて、テストでホストのclipboardを変更しない。
 
-シェルは同一対象のlive execを再利用し、対象変更では旧readerと接続の終了を待つ。
-共有の詳細で対象が停止中と分かっている場合はexecを開始・再利用しない。
+簡易シェルとターミナルは独立したruntime/sessionであり、open、hide、Disconnectは他方を変更しない。
+同一対象のlive execを再利用する。各モードの別対象への切替は、現在と変更先の名前/IDを提示して
+明示的な切断・切替承認を必要とする。キャンセルはexec、入力と出力を維持する。
+最新一覧で対象の実行状態を承認前後に確認し、事前拒否では現在の接続を終了しない。
+承認後は旧readerと接続の終了を待つ。新規接続失敗を旧接続の復旧として扱わない。
 古い接続・reader・送信の結果を新しい選択へ混入させず、失敗と通常の切断を区別する。
 
-Shellの操作面はWebView2上の単一xterm.jsであり、Applicationの端末ポートを通じて
+メインの簡易シェルは既存のtextbox、Enter送信、結果一覧とメモリ履歴を使用する。
+行終端追加とIME-safe Enterの契約を維持し、非TTY execへ送る。
+ターミナルとはcd、環境変数、実行中コマンドを共有せず、両画面でこの境界を案内する。
+名前と短いIDを用途とともに表示し、native端末titleも現在対象へ追従する。
+
+ターミナルの操作面はWebView2上の単一xterm.jsであり、Applicationの端末ポートを通じて
 raw入力と文字単位resizeを送る。line editing、矢印キー、Tab、制御キーと履歴は
 コンテナー側TTY/shellへ委ね、行終端追加やアプリ独自履歴への記録を行わない。
 アプリの非保存とshell自身のコンテナー内履歴保存を区別して案内する。
@@ -78,7 +87,7 @@ raw入力と文字単位resizeを送る。line editing、矢印キー、Tab、�
 非表示・低速なrendererはbackpressureを発生させ得るが、VTの一部を捨てて追いつかない。
 
 端末操作は専用Window内の標準WinUI WebView2だけで提供する。
-メイン画面は接続状態、端末Windowを開く導線、明示的な切断を表示する。
+メイン画面は簡易シェルを表示し、一覧の各モードの操作と簡易シェルから端末を開く導線を提供する。
 同じWindow/control/DOM/parserと画面bufferを保持し、跨Window reparentやsnapshot/replayは行わない。
 Reactorにはopaqueなhost境界を渡し、route再表示で端末を再生成しない。
 focus、入力、clipとaccessibilityのframework統合は標準WinUI controlを使い、
@@ -87,7 +96,7 @@ WebView2はprivate profileとローカル同梱assetsを使う。端末内容を
 navigation、出力によるclipboard操作や外部link起動を許可しない。貼付けはnative確認後、
 同じ接続世代に限って実行する。renderer起動・通信の失敗を接続成功として扱わない。
 renderer異常時はexecを終了し、修復とアプリ再起動まで新規接続を成功扱いしない。
-判断は[ADR-0027](../adr/0027-fix-terminal-to-dedicated-winui-window.md)を参照。
+判断は[ADR-0028](../adr/0028-separate-simple-shell-and-terminal-connections.md)を参照。
 
 ## hostと終了の境界
 
@@ -99,7 +108,7 @@ page/dialogの破棄を共有runtime全体の終了へ置き換えない。
 Logsは単一popoutを生成・再activateし、Closed後は再生成する。
 Logsのpopout表示後はinlineログを隠し、Closeでreaderを切断しない。
 ShellのWindowは他の表示Windowが残る間Close/Hideで非表示にし、同じ端末を再表示する。
-明示的なClose shellはexecを終了・joinする。
+明示的なDisconnectはそのモードのexecだけを終了・joinする。
 最後の表示Window終了では、全UIを解放して全runtimeのcancel/joinを待ち、
 非表示端末Windowも含めてnative Windowを閉じる。
 各runtimeはterminalな停止要求と完了待機を追跡し、終了後の新規作業を拒否する。

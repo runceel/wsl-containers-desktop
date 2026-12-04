@@ -3,13 +3,14 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
 using WslContainersDesktop_App.State;
 using WslContainersDesktop_App.Hosting;
+using WslContainersDesktop_App.Formatting;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace WslContainersDesktop_App.Components;
 
 /// <summary>Shared exec session and host-specific window actions.</summary>
 public sealed record ContainerShellProps(ContainerShellRuntime Runtime, Func<string, string> Resource,
-    Func<Task> Close, Action? OpenWindow = null);
+    Func<Task> Close, Action? OpenWindow = null, Func<Task>? OpenTerminal = null);
 
 /// <summary>Renders terminal status in the main panel and the emulator only in its dedicated Window.</summary>
 public sealed class ContainerShellComponent : Component<ContainerShellProps>
@@ -34,19 +35,23 @@ public sealed class ContainerShellComponent : Component<ContainerShellProps>
         string prefix = popout ? "ShellWindow_" : "";
         var heading = new List<Element>
         {
-            TextBlock(resource("TxtShellPanelTitle.Text")).ApplyStyle("SubtitleTextBlockStyle")
-                .AutomationId("TxtShellPanelTitle").Grid(row: 0, column: 0),
             Button(resource("ShellHistoryButton"))
                 .AutomationId($"{prefix}BtnShellHistory").AutomationName(resource("ShellHistoryButton"))
                 .Set(history.Apply).Grid(row: 0, column: 1),
         };
-        if (openWindow is not null)
+        if (Props.OpenTerminal is { } terminal)
+            heading.Add(Button(resource("BtnOpenShellWindow.Content"), async () => await terminal())
+                .AutomationId("BtnOpenShellWindow").Grid(row: 0, column: 2));
+        else if (openWindow is not null)
             heading.Add(Button(resource("BtnOpenShellWindow.Content"), openWindow)
                 .AutomationId("BtnOpenShellWindow").Grid(row: 0, column: 2));
         Element content = Grid(columns: [GridSize.Star()],
-                rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto, popout ? GridSize.Star() : GridSize.Px(180), GridSize.Auto, GridSize.Auto],
-                Grid(columns: [GridSize.Star(), GridSize.Auto, GridSize.Auto], rows: [GridSize.Auto], heading.ToArray())
-                    .Set(grid => grid.ColumnSpacing = 8).Grid(row: 0, column: 0),
+                rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto, popout ? GridSize.Star() : GridSize.Px(180), GridSize.Auto, GridSize.Auto, GridSize.Auto],
+                VStack(8,
+                    TextBlock(ShellTargetLabel.Format(state, false, resource)).ApplyStyle("SubtitleTextBlockStyle")
+                        .Set(text => text.TextWrapping = TextWrapping.WrapWholeWords).AutomationId("TxtShellPanelTitle"),
+                    Grid(columns: [GridSize.Star(), GridSize.Auto, GridSize.Auto], rows: [GridSize.Auto], heading.ToArray())
+                        .Set(grid => grid.ColumnSpacing = 8)).Grid(row: 0, column: 0),
                 (InfoBar(message: state.StatusMessage) with { IsOpen = state.IsError })
                     .Error().IsClosable(false).AutomationId("InfoBarShellError").Grid(row: 1, column: 0),
                 TextBlock(state.StatusMessage ?? "").AutomationId("TxtShellStatus")
@@ -65,7 +70,10 @@ public sealed class ContainerShellComponent : Component<ContainerShellProps>
                     .Set(grid => grid.ColumnSpacing = 8).Grid(row: 4, column: 0),
                 TextBlock(resource("ShellHistoryPrivacy")).ApplyStyle("CaptionTextBlockStyle")
                     .AutomationId($"{prefix}TxtShellHistoryPrivacy")
-                    .Set(text => text.TextWrapping = TextWrapping.WrapWholeWords).Grid(row: 5, column: 0))
+                    .Set(text => text.TextWrapping = TextWrapping.WrapWholeWords).Grid(row: 5, column: 0),
+                TextBlock(resource("ShellIndependentConnections") + "\n" + ConnectionStatus(state, resource))
+                    .ApplyStyle("CaptionTextBlockStyle").AutomationId("TxtShellConnectionState")
+                    .Set(text => text.TextWrapping = TextWrapping.WrapWholeWords).Grid(row: 6, column: 0))
             .Set(grid => grid.RowSpacing = 12);
         return popout ? content.Padding(new Thickness(24, 16, 24, 16))
             : Border(content).ApplyStyle("WslContainersAccentSurfaceStyle").AutomationId("BrdShellPanel").IsVisible(state.IsVisible);
@@ -93,7 +101,8 @@ public sealed class ContainerShellComponent : Component<ContainerShellProps>
         ShellTerminalSurface surface = _terminal ??= new(runtime, resource);
         var actions = new List<Element>
         {
-            TextBlock(resource("TxtShellPanelTitle.Text")).ApplyStyle("SubtitleTextBlockStyle")
+            TextBlock(ShellTargetLabel.Format(state, true, resource)).ApplyStyle("SubtitleTextBlockStyle")
+                .Set(text => text.TextWrapping = TextWrapping.WrapWholeWords)
                 .AutomationId("TxtShellPanelTitle").Grid(row: 0, column: 0),
             Button(resource("BtnCloseShell.Content"), async () => await runtime.RunFromUiAsync(runtime.CloseAsync))
                 .AutomationId("ShellWindow_BtnCloseShell").Grid(row: 0, column: 1),
@@ -113,9 +122,14 @@ public sealed class ContainerShellComponent : Component<ContainerShellProps>
                 return new Microsoft.UI.Xaml.Controls.Grid();
             }, element => surface.Apply((Microsoft.UI.Xaml.Controls.Grid)element), "ShellTerminalNativeHost")
                 .AutomationId("ShellTerminalHost").Grid(row: 2, column: 0),
-            TextBlock(resource("TerminalPrivacy")).ApplyStyle("CaptionTextBlockStyle")
+            TextBlock(ConnectionStatus(state, resource) + "\n" + resource("ShellIndependentConnections") + "\n"
+                + resource("TerminalHideDescription") + "\n" + resource("TerminalPrivacy")).ApplyStyle("CaptionTextBlockStyle")
+                .AutomationId("TerminalConnectionState")
                 .Set(text => text.TextWrapping = TextWrapping.WrapWholeWords).Grid(row: 3, column: 0))
             .Set(grid => grid.RowSpacing = 8);
         return content.Padding(new Thickness(16));
     }
+
+    private static string ConnectionStatus(ContainerShellState state, Func<string, string> resource) =>
+        resource(state.IsOpening ? "ShellConnecting" : state.IsConnected ? "ShellConnected" : "ShellDisconnected");
 }

@@ -19,6 +19,26 @@ namespace WslContainersDesktop_App_Tests.Windows;
 [DoNotParallelize]
 public sealed class ContainerWindowTests
 {
+    [UITestMethod]
+    public Task TerminalTitle_TargetChanges_UpdatesNativeTitleAndTitlebarAndDetachesOnRelease() => RunOnUIThreadAsync(async () =>
+    {
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService(), terminalMode: true);
+        using var resources = new ThemeResourceFixture();
+        var window = new ShellWindow(runtime, key => key == "TerminalModeName" ? "Terminal" : key);
+        try
+        {
+            runtime.Store.Dispatch(new ContainerShellAction.Opening("1234567890123456", "alpha"));
+            Assert.AreEqual("alpha (123456789012) — Terminal — Hakonexa", window.Title);
+            Assert.AreEqual(window.Title, Descendants(window.Content).OfType<TitleBar>().Single().Title);
+            runtime.Store.Dispatch(new ContainerShellAction.Opening("short", "beta"));
+            Assert.AreEqual("beta (short) — Terminal — Hakonexa", window.Title);
+            window.ReleaseUi();
+            runtime.Store.Dispatch(new ContainerShellAction.TargetNamed("detached"));
+            Assert.AreEqual("beta (short) — Terminal — Hakonexa", window.Title);
+        }
+        finally { window.Close(); await runtime.ShutdownAsync(); }
+    });
+
     public TestContext TestContext { get; set; } = null!;
     [UITestMethod]
     public Task LogsWindow_CloseAndReopen_PreservesReaderOutputTitlebarAndLoadedDpiResize() => RunOnUIThreadAsync(async () =>

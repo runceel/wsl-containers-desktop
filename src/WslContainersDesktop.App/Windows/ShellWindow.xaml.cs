@@ -14,7 +14,7 @@ namespace WslContainersDesktop_App.Windows;
 /// </summary>
 /// <remarks>
 /// 他のWindowが残る間はタイトルバーのCloseとHideが同じWindowを非表示にし、端末状態を保持する。
-/// Close shellは<see cref="ContainerShellRuntime.CloseAsync"/>で接続を終了する。
+/// Disconnectは<see cref="ContainerShellRuntime.CloseAsync"/>で端末接続だけを終了する。
 /// 最後の表示WindowのCloseは共有ownerを終了してから非表示Windowも破棄する。
 /// </remarks>
 public sealed partial class ShellWindow : Window
@@ -22,6 +22,7 @@ public sealed partial class ShellWindow : Window
     private const int DefaultWidthInDips = 1000;
     private const int DefaultHeightInDips = 700;
     private bool _uiReleased;
+    private Action? _unsubscribeTitle;
 
     /// <summary>Creates a native host for the shared exec session.</summary>
     public ShellWindow(ContainerShellRuntime runtime, Func<string, string>? resource = null,
@@ -51,6 +52,16 @@ public sealed partial class ShellWindow : Window
             var loader = new global::Windows.ApplicationModel.Resources.ResourceLoader();
             resource = key => loader.GetString(Localization.XamlResourcePath.FromKey(key));
         }
+        if (runtime.TerminalMode)
+        {
+            void UpdateTitle()
+            {
+                Title = Formatting.ShellTargetLabel.Format(runtime.Store.GetSnapshot(), true, resource);
+                ShellWindowTitleBar.Title = Title;
+            }
+            _unsubscribeTitle = runtime.Store.Subscribe(UpdateTitle);
+            UpdateTitle();
+        }
         ContentHost.Mount(_ => Component<ContainerShellComponent, ContainerShellProps>(
             new(runtime, resource, () =>
             {
@@ -71,6 +82,8 @@ public sealed partial class ShellWindow : Window
     {
         if (_uiReleased) return;
         _uiReleased = true;
+        _unsubscribeTitle?.Invoke();
+        _unsubscribeTitle = null;
         RootGrid.Loaded -= ShellWindow_RootGrid_Loaded;
         ContentHost.Dispose();
     }

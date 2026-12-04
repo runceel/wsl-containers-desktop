@@ -16,6 +16,51 @@ namespace WslContainersDesktop_App_Tests.Windows;
 public sealed class ApplicationWindowLifetimeTests
 {
     [UITestMethod]
+    public Task FinalClose_HiddenTerminal_JoinsBothIndependentShellModesBeforeNativeClose() => RunOnUIThreadAsync(async () =>
+    {
+        var simplePort = new FakeContainerExecSession { SendGate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var terminalPort = new FakeContainerExecSession { SendGate = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var simple = new ContainerShellRuntime(new FakeContainerManagementService { ExecSession = simplePort });
+        var terminal = new ContainerShellRuntime(new FakeContainerManagementService { ExecSession = terminalPort }, terminalMode: true);
+        await simple.OpenAsync("simple");
+        await terminal.OpenAsync("terminal");
+        simple.Store.Dispatch(new ContainerShellAction.InputChanged("pending simple"));
+        Task simpleSend = simple.RunFromUiAsync(simple.SendAsync);
+        Task terminalSend = terminal.RunFromUiAsync(() => terminal.WriteTerminalInputAsync(terminal.TerminalSessionId, "pending terminal"));
+        Window main = CreateWindow(), hidden = CreateWindow();
+        bool mainClosed = false, terminalClosed = false;
+        main.Closed += (_, _) => mainClosed = true;
+        hidden.Closed += (_, _) => terminalClosed = true;
+        var lifetime = new ApplicationWindowLifetime(() => Task.WhenAll(simple.ShutdownAsync(), terminal.ShutdownAsync()),
+            (_, error) => Task.FromException(error), (_, error) => throw error);
+        lifetime.Register(main, () => { });
+        lifetime.Register(hidden, () => { }, retainOnClose: true);
+        try
+        {
+            await lifetime.RequestCloseAsync(hidden);
+            Task closing = lifetime.RequestCloseAsync(main);
+            Assert.IsFalse(closing.IsCompleted);
+            simplePort.SendGate.SetResult();
+            await simpleSend;
+            Assert.IsFalse(closing.IsCompleted, "The terminal mode still owns pending raw input.");
+            Assert.IsFalse(mainClosed || terminalClosed);
+            terminalPort.SendGate.SetResult();
+            await Task.WhenAll(closing, terminalSend);
+            Assert.IsTrue(mainClosed && terminalClosed);
+            Assert.AreEqual(1, simplePort.CloseCount);
+            Assert.AreEqual(1, terminalPort.CloseCount);
+        }
+        finally
+        {
+            simplePort.SendGate.TrySetResult();
+            terminalPort.SendGate.TrySetResult();
+            await Task.WhenAll(simple.ShutdownAsync(), terminal.ShutdownAsync());
+            if (!mainClosed) main.AppWindow.Destroy();
+            if (!terminalClosed) hidden.AppWindow.Destroy();
+        }
+    });
+
+    [UITestMethod]
     public Task Show_HiddenTerminal_CountsAsVisibleUntilItsOwnFinalClose() => RunOnUIThreadAsync(async () =>
     {
         Window main = CreateWindow(), terminal = CreateWindow();
