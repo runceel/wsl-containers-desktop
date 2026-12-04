@@ -12,6 +12,7 @@ internal sealed class FakeContainerExecSession : IContainerTerminalSession
     public Exception? SendException { get; set; }
     public Exception? CloseException { get; init; }
     public List<string> Sent { get; } = [];
+    public List<(int Columns, int Rows)> Resizes { get; } = [];
     public bool IsClosed { get; private set; }
     public int CloseCount { get; private set; }
     public int ReadCount { get; private set; }
@@ -36,5 +37,9 @@ internal sealed class FakeContainerExecSession : IContainerTerminalSession
     }
     public Task WriteInputAsync(string input, CancellationToken cancellationToken = default) =>
         SendCommandAsync(input, cancellationToken);
-    public Task ResizeAsync(int columns, int rows, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    public Task ResizeAsync(int columns, int rows, CancellationToken cancellationToken = default)
+    {
+        Resizes.Add((columns, rows));
+        return Task.CompletedTask;
+    }
 }

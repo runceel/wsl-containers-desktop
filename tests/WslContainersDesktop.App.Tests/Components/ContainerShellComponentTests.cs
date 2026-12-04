@@ -16,6 +16,27 @@ namespace WslContainersDesktop_App_Tests.Components;
 [DoNotParallelize]
 public sealed class ContainerShellComponentTests
 {
+    [UITestMethod]
+    public Task Terminal_MainPanel_OffersWindowWithoutMountingRenderer() => RunOnUIThreadAsync(async () =>
+    {
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService
+            { ExecSession = new FakeContainerExecSession() }, terminalMode: true);
+        int opened = 0;
+        using var fixture = ReactorComponentFixture.Create<ContainerShellComponent, ContainerShellProps>(
+            new(runtime, key => key, runtime.CloseAsync, () => opened++));
+        try
+        {
+            await runtime.OpenAsync("fake");
+            await UntilAsync(() => Find<Button>(fixture.Host, "BtnOpenShellWindow") is not null);
+            Assert.IsNull(Find<FrameworkElement>(fixture.Host, "ShellTerminalHost"),
+                "The main panel must not mount a terminal renderer.");
+            Invoke(Find<Button>(fixture.Host, "BtnOpenShellWindow")!);
+            Assert.AreEqual(1, opened);
+            Assert.IsNotNull(Find<FrameworkElement>(fixture.Host, "InfoBarShellStatus"));
+        }
+        finally { await runtime.ShutdownAsync(); }
+    });
+
     [TestMethod]
     public void HistoryLabel_LongUnicodeAndNewlines_PreservesTextElementsInSingleLineLabel()
     {

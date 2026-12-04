@@ -13,10 +13,9 @@ namespace WslContainersDesktop_App.Windows;
 /// シェルの共有sessionをReactorで表示するnative Window。
 /// </summary>
 /// <remarks>
-/// タイトルバーの閉じるボタン・ウィンドウ内のCloseボタンのどちらでこのウィンドウを閉じても、
-/// シェルセッション自体は切断されない(このウィンドウを閉じる操作は「このウィンドウを閉じるだけ」
-/// であり、シェルセッションの終了とは意図的に分離している)。シェルセッションを終了するには、
-/// 小さいシェルパネル側の<see cref="ContainerShellRuntime.CloseAsync"/>に配線されたCloseボタンを使う。
+/// 他のWindowが残る間はタイトルバーのCloseとHideが同じWindowを非表示にし、端末状態を保持する。
+/// Close shellは<see cref="ContainerShellRuntime.CloseAsync"/>で接続を終了する。
+/// 最後の表示WindowのCloseは共有ownerを終了してから非表示Windowも破棄する。
 /// </remarks>
 public sealed partial class ShellWindow : Window
 {

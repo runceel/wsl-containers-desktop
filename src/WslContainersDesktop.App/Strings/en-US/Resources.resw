@@ -313,7 +313,7 @@
     <value>Container shell</value>
   </data>
   <data name="BtnOpenShellWindow.Content" xml:space="preserve">
-    <value>Open in window</value>
+    <value>Open terminal</value>
   </data>
   <data name="BtnCloseShell.Content" xml:space="preserve">
     <value>Close shell</value>
@@ -724,7 +724,8 @@
   </data>
   <data name="TerminalAccessibleName" xml:space="preserve"><value>Interactive container shell terminal</value></data>
   <data name="TerminalUnavailable" xml:space="preserve"><value>Terminal unavailable. WebView2 Runtime is required; resolve the error and restart Hakonexa to reconnect.</value></data>
-  <data name="TerminalOtherView" xml:space="preserve"><value>The terminal is active in the other Shell view. Reopen Shell here to move it back.</value></data>
+  <data name="TerminalWindowDescription" xml:space="preserve"><value>Use the dedicated terminal window to interact with this shell. Hiding and reopening it preserves the connection and terminal state.</value></data>
+  <data name="TerminalHide" xml:space="preserve"><value>Hide terminal</value></data>
   <data name="TerminalPrivacy" xml:space="preserve"><value>Type directly in the terminal. Ctrl+C interrupts; Ctrl+D sends EOF. Ctrl+Shift+C/V copies/pastes; Ctrl+Shift+Escape leaves the terminal. Hakonexa does not record command history; your shell may save it inside the container.</value></data>
   <data name="TerminalPasteTitle" xml:space="preserve"><value>Paste into the shell?</value></data>
   <data name="TerminalPasteWarning" xml:space="preserve"><value>Clipboard text may execute commands, including hidden control characters. Paste only content you trust.</value></data>

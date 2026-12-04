@@ -45,9 +45,13 @@ before reconnecting; the failed renderer cannot silently continue the exec.
 Type directly into the terminal. The container shell handles arrows, Tab, and
 history; Ctrl+C interrupts and Ctrl+D sends EOF. Ctrl+Shift+C copies the selection,
 Ctrl+Shift+V requests a confirmed paste, and Ctrl+Shift+Escape leaves the terminal.
-Inline and popout share one terminal, not separate shells. Closing the popout keeps
-the exec alive; **Close shell** disconnects it. Hakonexa does not record command
-history, but the shell may save it inside the container.
+The main panel shows connection status and **Open terminal**. Interaction takes
+place in one dedicated window using the standard WinUI WebView2 control.
+While another application window remains, closing or hiding the terminal preserves
+the same window, parser, screen, and exec for reopening; **Close shell** disconnects
+the exec. Closing the last visible Hakonexa window shuts down all sessions and
+closes hidden windows too. Hakonexa does not record command history, but the shell
+may save it inside the container.
 
 The pinned xterm.js/fit addon and their MIT notices are committed under
 `src\WslContainersDesktop.App\Terminal\vendor` and included in MSIX. Normal .NET

@@ -17,11 +17,11 @@ public sealed class ApplicationWindowLifetime(Func<Task> shutdown, Func<Window, 
     public Exception? ShutdownFailure { get; private set; }
 
     /// <summary>Registers a native window and its terminal UI-only cleanup.</summary>
-    public void Register(Window window, Action releaseUi)
+    public void Register(Window window, Action releaseUi, bool retainOnClose = false)
     {
         VerifyAccess(window);
         ObjectDisposedException.ThrowIf(IsShuttingDown, this);
-        var registration = new Registration(window, releaseUi);
+        var registration = new Registration(window, releaseUi, retainOnClose);
         _windows.Add(window, registration);
         AppWindow appWindow = window.AppWindow;
         async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -47,16 +47,33 @@ public sealed class ApplicationWindowLifetime(Func<Task> shutdown, Func<Window, 
         window.Closed += OnClosed;
     }
 
-    /// <summary>Closes one window, joining shared work only for the final window.</summary>
+    /// <summary>Shows a retained window without recreating its UI or shared session.</summary>
+    public void Show(Window window)
+    {
+        VerifyAccess(window);
+        ObjectDisposedException.ThrowIf(IsShuttingDown, this);
+        Registration registration = _windows[window];
+        registration.Hidden = false;
+        window.Activate();
+    }
+
+    /// <summary>Hides retained windows, or joins shared work before closing the final visible window.</summary>
     public Task RequestCloseAsync(Window window)
     {
         VerifyAccess(window);
         if (!_windows.TryGetValue(window, out Registration? registration))
             throw new ArgumentException("The window is not registered.", nameof(window));
         if (registration.Close is not null) return registration.Close.Task;
+        bool final = _windows.Values.All(candidate =>
+            ReferenceEquals(candidate, registration) || candidate.Hidden || candidate.Close is not null);
+        if (registration.RetainOnClose && !final && !IsShuttingDown)
+        {
+            window.AppWindow.Hide();
+            registration.Hidden = true;
+            return Task.CompletedTask;
+        }
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         registration.Close = completion;
-        bool final = _windows.Values.All(candidate => candidate.Close is not null);
         if (final) IsShuttingDown = true;
         _ = CloseAsync(registration, final, completion);
         return completion.Task;
@@ -66,7 +83,8 @@ public sealed class ApplicationWindowLifetime(Func<Task> shutdown, Func<Window, 
     {
         try
         {
-            registration.ReleaseUi();
+            Registration[] closing = final ? _windows.Values.ToArray() : [registration];
+            foreach (Registration item in closing) item.Release();
             if (final)
             {
                 Task? stopping = null;
@@ -91,8 +109,11 @@ public sealed class ApplicationWindowLifetime(Func<Task> shutdown, Func<Window, 
                     }
                 }
             }
-            registration.AllowClose = true;
-            registration.Window.Close();
+            foreach (Registration item in closing)
+            {
+                item.AllowClose = true;
+                item.Window.Close();
+            }
             completion.TrySetResult();
         }
         catch (Exception failure)
@@ -111,10 +132,18 @@ public sealed class ApplicationWindowLifetime(Func<Task> shutdown, Func<Window, 
             throw new InvalidOperationException("Application windows must be managed on their owning UI thread.");
     }
 
-    private sealed class Registration(Window window, Action releaseUi)
+    private sealed class Registration(Window window, Action releaseUi, bool retainOnClose)
     {
         internal Window Window { get; } = window;
-        internal Action ReleaseUi { get; } = releaseUi;
+        internal bool RetainOnClose { get; } = retainOnClose;
+        internal bool Hidden { get; set; }
+        private bool _released;
+        internal void Release()
+        {
+            if (_released) return;
+            releaseUi();
+            _released = true;
+        }
         internal TaskCompletionSource? Close { get; set; }
         internal bool AllowClose { get; set; }
     }

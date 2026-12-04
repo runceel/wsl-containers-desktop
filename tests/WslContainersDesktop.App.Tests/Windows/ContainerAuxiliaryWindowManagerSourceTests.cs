@@ -32,7 +32,7 @@ public sealed class ContainerAuxiliaryWindowManagerSourceTests
     }
 
     [TestMethod]
-    public void ContainerAuxiliaryWindowManager_ShowLogsAndShellWindows_HidesMatchingInlinePanelsAfterPopOutIsShown()
+    public void ContainerAuxiliaryWindowManager_ShowLogsAndLegacyShell_HidesMatchingInlinePanelAfterPopOutIsShown()
     {
         // Arrange
         var sourceText = ReadRepositorySourceFile(@"src\WslContainersDesktop.App\Windows\ContainerAuxiliaryWindowManager.cs");
@@ -46,6 +46,7 @@ public sealed class ContainerAuxiliaryWindowManagerSourceTests
             sourceText,
             "_shellWindowOpener.ShowOrActivate();",
             "_shell.Store.Dispatch(new ContainerShellAction.VisibilityChanged(false));");
+        StringAssert.Contains(sourceText, "if (!_shell.TerminalMode)");
     }
 
     private static void AssertShowCallPrecedesHideCall(string sourceText, string showCall, string hideCall)

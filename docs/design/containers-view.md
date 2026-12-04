@@ -77,17 +77,17 @@ raw入力と文字単位resizeを送る。line editing、矢印キー、Tab、�
 出力は上限付きで順序を保ち、parserの受理まで次の配送を待つ。ログのDropOldestを流用しない。
 非表示・低速なrendererはbackpressureを発生させ得るが、VTの一部を捨てて追いつかない。
 
-native host ownerはruntimeごとに一つのWebView2 controller/browserとparser・画面bufferを保持する。
-Reactorはopaqueな表示slotだけを所有し、inline/popoutやroute再表示で同じbrowserのnative親を更新する。
-focus入口はWindowごとのXAML slotに属し、keyboard退出先は現在のXamlRoot内に限定する。
-browser領域とclipをslotへ一致させ、XAML popupや確認dialog中はnative面を隠す。
-表示Window終了前にbrowserを非入力・非activeな退避先へ切り離し、最終解放はUI threadで行う。
-二つの独立エミュレーターを同一execへ接続せず、表示slot解放でexecと端末を破棄しない。
+端末操作は専用Window内の標準WinUI WebView2だけで提供する。
+メイン画面は接続状態、端末Windowを開く導線、明示的な切断を表示する。
+同じWindow/control/DOM/parserと画面bufferを保持し、跨Window reparentやsnapshot/replayは行わない。
+Reactorにはopaqueなhost境界を渡し、route再表示で端末を再生成しない。
+focus、入力、clipとaccessibilityのframework統合は標準WinUI controlを使い、
+keyboard退出先は端末WindowのXamlRoot内に限定する。最終解放はUI threadで行う。
 WebView2はprivate profileとローカル同梱assetsを使う。端末内容をHTMLとして評価せず、
 navigation、出力によるclipboard操作や外部link起動を許可しない。貼付けはnative確認後、
 同じ接続世代に限って実行する。renderer起動・通信の失敗を接続成功として扱わない。
 renderer異常時はexecを終了し、修復とアプリ再起動まで新規接続を成功扱いしない。
-判断は[ADR-0026](../adr/0026-own-terminal-controller-window-parent.md)を参照。
+判断は[ADR-0027](../adr/0027-fix-terminal-to-dedicated-winui-window.md)を参照。
 
 ## hostと終了の境界
 
@@ -95,9 +95,12 @@ Pageの置換とWindowの終了では、対応するhostとnative購読を明示
 一時的なUnloadedとは区別し、同期cleanupで非同期終了をブロックしない。
 page/dialogの破棄を共有runtime全体の終了へ置き換えない。
 
-popout managerはPageから独立したsingletonで、Logs/Shellそれぞれを単一生成・再activateし、
-native Closed後は再生成する。popoutを表示してから対応するinline panelだけを隠す。
-popoutのCloseはhostだけを閉じ、reader、exec、未送信入力を保持する。
-inlineの明示Closeは対応するreader/execを終了・joinする。
+補助Window managerはPageから独立したsingletonである。
+Logsは単一popoutを生成・再activateし、Closed後は再生成する。
+Logsのpopout表示後はinlineログを隠し、Closeでreaderを切断しない。
+ShellのWindowは他の表示Windowが残る間Close/Hideで非表示にし、同じ端末を再表示する。
+明示的なClose shellはexecを終了・joinする。
+最後の表示Window終了では、全UIを解放して全runtimeのcancel/joinを待ち、
+非表示端末Windowも含めてnative Windowを閉じる。
 各runtimeはterminalな停止要求と完了待機を追跡し、終了後の新規作業を拒否する。
 native Windowのtitlebar、Mica、icon、XamlRoot確定後のDPI設定はWinUI hostに属する。

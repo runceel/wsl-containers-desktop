@@ -16,6 +16,74 @@ namespace WslContainersDesktop_App_Tests.Windows;
 public sealed class ApplicationWindowLifetimeTests
 {
     [UITestMethod]
+    public Task Show_HiddenTerminal_CountsAsVisibleUntilItsOwnFinalClose() => RunOnUIThreadAsync(async () =>
+    {
+        Window main = CreateWindow(), terminal = CreateWindow();
+        int stops = 0;
+        bool mainClosed = false, terminalClosed = false;
+        var lifetime = new ApplicationWindowLifetime(() => { stops++; return Task.CompletedTask; },
+            (_, error) => Task.FromException(error), (_, error) => throw error);
+        main.Closed += (_, _) => mainClosed = true;
+        terminal.Closed += (_, _) => terminalClosed = true;
+        lifetime.Register(main, () => { });
+        lifetime.Register(terminal, () => { }, retainOnClose: true);
+        try
+        {
+            await lifetime.RequestCloseAsync(terminal);
+            lifetime.Show(terminal);
+            Assert.IsTrue(terminal.AppWindow.IsVisible, "Reopening must show the retained native Window.");
+            await lifetime.RequestCloseAsync(main);
+            Assert.IsTrue(mainClosed);
+            Assert.IsFalse(terminalClosed);
+            Assert.AreEqual(0, stops, "A reopened terminal is a visible application window.");
+            await lifetime.RequestCloseAsync(terminal);
+            Assert.IsTrue(terminalClosed);
+            Assert.AreEqual(1, stops);
+        }
+        finally
+        {
+            if (!mainClosed) main.AppWindow.Destroy();
+            if (!terminalClosed) terminal.AppWindow.Destroy();
+        }
+    });
+
+    [UITestMethod]
+    public Task Close_RetainedTerminal_HidesUntilLastWindowJoinsAndClosesBoth() => RunOnUIThreadAsync(async () =>
+    {
+        Window main = CreateWindow(), terminal = CreateWindow();
+        bool mainClosed = false, terminalClosed = false;
+        int released = 0, stops = 0;
+        var joined = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lifetime = new ApplicationWindowLifetime(() => { stops++; return joined.Task; },
+            (_, error) => Task.FromException(error), (_, error) => throw error);
+        main.Closed += (_, _) => mainClosed = true;
+        terminal.Closed += (_, _) => terminalClosed = true;
+        lifetime.Register(main, () => released++);
+        lifetime.Register(terminal, () => released++, retainOnClose: true);
+        try
+        {
+            await lifetime.RequestCloseAsync(terminal);
+            Assert.IsFalse(terminalClosed, "Closing a retained terminal must preserve its Window and parser.");
+            Assert.AreEqual(0, released);
+            Assert.AreEqual(0, stops);
+            Task closing = lifetime.RequestCloseAsync(main);
+            Assert.IsTrue(lifetime.IsShuttingDown);
+            Assert.IsFalse(mainClosed || terminalClosed, "Native windows must survive until shared work joins.");
+            Assert.AreEqual(2, released);
+            joined.SetResult();
+            await closing;
+            Assert.IsTrue(mainClosed && terminalClosed, "A hidden terminal must not keep the process alive.");
+            Assert.AreEqual(1, stops);
+        }
+        finally
+        {
+            joined.TrySetResult();
+            if (!mainClosed) main.AppWindow.Destroy();
+            if (!terminalClosed) terminal.AppWindow.Destroy();
+        }
+    });
+
+    [UITestMethod]
     public Task NativeClose_MainThenPopout_KeepsOwnersAliveUntilLastWindowAndJoinsBeforeFinalClose() =>
         RunOnUIThreadAsync(async () =>
     {

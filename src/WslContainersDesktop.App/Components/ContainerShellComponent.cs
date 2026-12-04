@@ -11,7 +11,7 @@ namespace WslContainersDesktop_App.Components;
 public sealed record ContainerShellProps(ContainerShellRuntime Runtime, Func<string, string> Resource,
     Func<Task> Close, Action? OpenWindow = null);
 
-/// <summary>Renders the shared shell inline, or in a popout when no open-window action is supplied.</summary>
+/// <summary>Renders terminal status in the main panel and the emulator only in its dedicated Window.</summary>
 public sealed class ContainerShellComponent : Component<ContainerShellProps>
 {
     private ShellCommandInput? _input;
@@ -75,20 +75,33 @@ public sealed class ContainerShellComponent : Component<ContainerShellProps>
     {
         ContainerShellRuntime runtime = Props.Runtime;
         Func<string, string> resource = Props.Resource;
+        if (Props.OpenWindow is { } open)
+            return Border(Grid(columns: [GridSize.Star()], rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto],
+                TextBlock(resource("TerminalWindowDescription")).Set(text => text.TextWrapping = TextWrapping.WrapWholeWords)
+                    .Grid(row: 0, column: 0),
+                (InfoBar(message: state.StatusMessage) with { IsOpen = !string.IsNullOrEmpty(state.StatusMessage) })
+                    .Set(info => info.Severity = state.IsError ? Microsoft.UI.Xaml.Controls.InfoBarSeverity.Error
+                        : Microsoft.UI.Xaml.Controls.InfoBarSeverity.Informational)
+                    .IsClosable(false).AutomationId("InfoBarShellStatus").Grid(row: 1, column: 0),
+                Grid(columns: [GridSize.Star(), GridSize.Auto], rows: [GridSize.Auto],
+                    Button(resource("BtnOpenShellWindow.Content"), open).AutomationId("BtnOpenShellWindow").Grid(row: 0, column: 0),
+                    Button(resource("BtnCloseShell.Content"), async () => await runtime.RunFromUiAsync(Props.Close))
+                        .AutomationId("BtnCloseShell").Grid(row: 0, column: 1))
+                    .Set(grid => grid.ColumnSpacing = 8).Grid(row: 2, column: 0))
+                .Set(grid => grid.RowSpacing = 8))
+                .ApplyStyle("WslContainersAccentSurfaceStyle").AutomationId("BrdShellPanel").IsVisible(state.IsVisible);
         ShellTerminalSurface surface = _terminal ??= new(runtime, resource);
-        bool popout = Props.OpenWindow is null;
         var actions = new List<Element>
         {
             TextBlock(resource("TxtShellPanelTitle.Text")).ApplyStyle("SubtitleTextBlockStyle")
                 .AutomationId("TxtShellPanelTitle").Grid(row: 0, column: 0),
-            Button(resource("BtnCloseShell.Content"), async () => await runtime.RunFromUiAsync(Props.Close))
-                .AutomationId(popout ? "ShellWindow_BtnCloseShell" : "BtnCloseShell").Grid(row: 0, column: 2),
+            Button(resource("BtnCloseShell.Content"), async () => await runtime.RunFromUiAsync(runtime.CloseAsync))
+                .AutomationId("ShellWindow_BtnCloseShell").Grid(row: 0, column: 1),
+            Button(resource("TerminalHide"), async () => await runtime.RunFromUiAsync(Props.Close))
+                .AutomationId("ShellWindow_BtnHide").Grid(row: 0, column: 2),
         };
-        if (Props.OpenWindow is { } open)
-            actions.Add(Button(resource("BtnOpenShellWindow.Content"), open).AutomationId("BtnOpenShellWindow")
-                .Grid(row: 0, column: 1));
         Element content = Grid(columns: [GridSize.Star()],
-            rows: [GridSize.Auto, GridSize.Auto, popout ? GridSize.Star() : GridSize.Px(320), GridSize.Auto],
+            rows: [GridSize.Auto, GridSize.Auto, GridSize.Star(), GridSize.Auto],
             Grid(columns: [GridSize.Star(), GridSize.Auto, GridSize.Auto], rows: [GridSize.Auto], actions.ToArray())
                 .Set(grid => grid.ColumnSpacing = 8).Grid(row: 0, column: 0),
             (InfoBar(message: state.StatusMessage) with { IsOpen = !string.IsNullOrEmpty(state.StatusMessage) })
@@ -97,18 +110,12 @@ public sealed class ContainerShellComponent : Component<ContainerShellProps>
                 .IsClosable(false).AutomationId("InfoBarShellStatus").Grid(row: 1, column: 0),
             XamlHost(() =>
             {
-                var host = new Microsoft.UI.Xaml.Controls.Grid();
-                host.Children.Add(new Microsoft.UI.Xaml.Controls.TextBlock
-                {
-                    Text = resource("TerminalOtherView"), TextWrapping = TextWrapping.WrapWholeWords,
-                });
-                return host;
+                return new Microsoft.UI.Xaml.Controls.Grid();
             }, element => surface.Apply((Microsoft.UI.Xaml.Controls.Grid)element), "ShellTerminalNativeHost")
                 .AutomationId("ShellTerminalHost").Grid(row: 2, column: 0),
             TextBlock(resource("TerminalPrivacy")).ApplyStyle("CaptionTextBlockStyle")
                 .Set(text => text.TextWrapping = TextWrapping.WrapWholeWords).Grid(row: 3, column: 0))
             .Set(grid => grid.RowSpacing = 8);
-        return popout ? content.Padding(new Thickness(16))
-            : Border(content).ApplyStyle("WslContainersAccentSurfaceStyle").AutomationId("BrdShellPanel").IsVisible(state.IsVisible);
+        return content.Padding(new Thickness(16));
     }
 }

@@ -187,13 +187,15 @@ flowchart TB
   画面host、Dashboardの導線、popoutは同じruntimeとimmutable sessionを共有し、
   画面の再生成やrowのrecycleで非同期操作の所有を変えない
   （[ADR-0023](../adr/0023-adopt-reactor-with-virtualized-winui-tables.md)）。
-- Shellのnative host ownerは単一WebView2 controller/xterm.jsを保持し、inline/popout間でnative親を更新する。
-  XAMLのfocus入口はWindowごとに所有し、表示slotのclipとpopupにnative面を追従させる。
-  表示mountからexecとVT parserの寿命を分離し、parser受理待ちの上限付き出力を欠落なく配送する。
+- Shellは専用Window内の標準WinUI WebView2/xterm.jsだけで操作する。
+  メイン画面には接続状態と開く導線を表示し、端末を跨Windowで移動しない。
+  他の表示Windowが残る間は非表示/再表示で同じcontrolとVT parserを保持する。
+  execをroute mountから分離し、parser受理待ちの上限付き出力を欠落なく配送する。
   同梱assetsだけを信頼し、端末出力にnavigationやclipboard権限を与えない
-  （[ADR-0026](../adr/0026-own-terminal-controller-window-parent.md)）。
-- 通常の全Window終了はApplication寿命のownerが管理し、最後のnative Windowを閉じる前に
-  UIを解放して全runtimeの終了を待機する。終了失敗の通知とackもWindow寿命内で行う。
+  （[ADR-0027](../adr/0027-fix-terminal-to-dedicated-winui-window.md)）。
+- 通常の全Window終了はApplication寿命のownerが管理し、最後の表示Windowを閉じる前に
+  UIを解放して全runtimeの終了を待機する。非表示端末Windowは最後の表示Windowの終了を妨げない。
+  終了失敗の通知とackもWindow寿命内で行う。
 - イメージ一覧のimmutable shared state・runtime ownerとnative dialogの境界は [`docs/design/images-view.md`](images-view.md) を参照。
 - ボリューム一覧のimmutable shared state・runtime ownerの詳細は [`docs/design/volumes-view.md`](volumes-view.md) を参照。
 - ネットワーク一覧のReactor表示と共有状態の詳細は [`docs/design/networks-view.md`](networks-view.md) を参照。
