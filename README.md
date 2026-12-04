@@ -57,6 +57,9 @@ commands. Opening, hiding, or disconnecting one mode does not stop the other.
 The native layout regression checks 960×720, 820×600 and 720×480 effective window
 sizes with titlebar space, a long target/error, and simultaneous Details/Logs.
 These are layout checks, not a guarantee for every monitor DPI or Windows text size.
+Main, Terminal, and Logs caption buttons follow each window's Light/Dark theme.
+Inactive caption glyphs use the title's semantic foreground rather than a pale
+system accent; hover, pressed, and close-button feedback remain Windows-standard.
 
 Each mode reuses its own live connection to the same target. Selecting another
 target asks you to **Disconnect and switch**, showing both container names and IDs;

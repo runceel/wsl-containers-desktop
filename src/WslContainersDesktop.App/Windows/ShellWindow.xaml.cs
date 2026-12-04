@@ -22,6 +22,7 @@ public sealed partial class ShellWindow : Window
     private const int DefaultWidthInDips = 1000;
     private const int DefaultHeightInDips = 700;
     private bool _uiReleased;
+    private readonly WindowCaptionTheme _captionTheme;
     private Action? _unsubscribeTitle;
 
     /// <summary>Creates a native host for the shared exec session.</summary>
@@ -39,6 +40,7 @@ public sealed partial class ShellWindow : Window
         SetTitleBar(ShellWindowTitleBar);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         AppWindow.SetIcon("Assets/AppIcon.ico");
+        _captionTheme = new(AppWindow.TitleBar, ShellWindowTitleBar);
 
         // DPIスケールはXamlRootが確定してからでないと取得できない。Activatedイベントは
         // ウィンドウ再生成時(閉じて再度開いたとき)にXamlRoot確立前に発火することがあり、
@@ -82,6 +84,7 @@ public sealed partial class ShellWindow : Window
     {
         if (_uiReleased) return;
         _uiReleased = true;
+        _captionTheme.Dispose();
         _unsubscribeTitle?.Invoke();
         _unsubscribeTitle = null;
         RootGrid.Loaded -= ShellWindow_RootGrid_Loaded;
