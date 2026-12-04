@@ -270,8 +270,15 @@
   <data name="MenuDetails.Text" xml:space="preserve">
     <value>Details</value>
   </data>
+  <data name="ShellActions" xml:space="preserve"><value>Shell actions and connection information</value></data>
+  <data name="ShellTargetIdentity" xml:space="preserve"><value>{0} ({1})</value></data>
+  <data name="ShellHidePanel" xml:space="preserve"><value>Hide panel (keep connection)</value></data>
+  <data name="ShellTerminalAction" xml:space="preserve"><value>Terminal ↗</value></data>
+  <data name="ShellTerminalSeparate" xml:space="preserve"><value>Open Terminal in a separate window and connection</value></data>
+  <data name="ShellErrorDetails" xml:space="preserve"><value>Error details</value></data>
+  <data name="ShellAuxiliaryPanels" xml:space="preserve"><value>Details and logs</value></data>
   <data name="MenuShell.Text" xml:space="preserve">
-    <value>Simple shell</value>
+    <value>Shell</value>
   </data>
   <data name="MenuLogs.Text" xml:space="preserve">
     <value>Logs</value>

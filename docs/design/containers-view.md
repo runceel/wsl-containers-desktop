@@ -77,7 +77,12 @@ clipboardのWinUI/WinRT処理はComponent側のhost境界に置き、runtimeへ�
 メインの簡易シェルは既存のtextbox、Enter送信、結果一覧とメモリ履歴を使用する。
 行終端追加とIME-safe Enterの契約を維持し、非TTY execへ送る。
 ターミナルとはcd、環境変数、実行中コマンドを共有せず、両画面でこの境界を案内する。
-名前と短いIDを用途とともに表示し、native端末titleも現在対象へ追従する。
+簡易シェルは対象名と短い接続状態を固定見出しに表示し、完全な名前/IDはtooltipで参照する。
+入力・送信は親から有限高を受け取る操作面のfooterに固定し、出力だけをスクロールさせる。
+Details/Logsのスクロール領域とは分離し、狭い高さでは補足側を折り畳む。
+履歴、切断、接続を維持するpanel非表示と非共有/privacyの説明は標準Flyoutへまとめる。
+長いエラーは短い表示と全文を読める操作を残し、入力領域を押し出さない。
+native端末titleは対象名、短いIDと用途を維持して現在対象へ追従する。
 
 ターミナルの操作面はWebView2上の単一xterm.jsであり、Applicationの端末ポートを通じて
 raw入力と文字単位resizeを送る。line editing、矢印キー、Tab、制御キーと履歴は
@@ -87,7 +92,8 @@ raw入力と文字単位resizeを送る。line editing、矢印キー、Tab、�
 非表示・低速なrendererはbackpressureを発生させ得るが、VTの一部を捨てて追いつかない。
 
 端末操作は専用Window内の標準WinUI WebView2だけで提供する。
-メイン画面は簡易シェルを表示し、一覧の各モードの操作と簡易シェルから端末を開く導線を提供する。
+一覧のShell操作でメインの簡易シェルを表示し、固定見出しから独立接続の端末を開く。
+モード切替tabにはせず、簡易シェルの表示だけで端末接続を開始しない。
 同じWindow/control/DOM/parserと画面bufferを保持し、跨Window reparentやsnapshot/replayは行わない。
 Reactorにはopaqueなhost境界を渡し、route再表示で端末を再生成しない。
 focus、入力、clipとaccessibilityのframework統合は標準WinUI controlを使い、

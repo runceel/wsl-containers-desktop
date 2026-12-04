@@ -35,12 +35,20 @@ for the current platform notes and primary references.
 
 ## Simple shell and Terminal
 
-From a container row's **…** menu, choose **Simple shell** for a command textbox
-and output in the main window, or **Terminal** for an interactive terminal window.
+From a container row's **…** menu, choose **Shell** for a command textbox
+and output in the main window. The editor and **Send** stay below the scrollable
+output; **Terminal ↗** stays in the header and opens an independent terminal window
+for that target. The **…** header menu contains command history, **Disconnect**,
+connection/privacy information, and **Hide panel (keep connection)**.
 The simple shell retains its Enter handling and process-only command history.
-**Open terminal** in the simple shell opens a separate connection to that target.
+Details and Logs use a separate, bounded expandable area while Shell is visible;
+at small heights they yield to the editor. Hide Shell to give those panels the full area.
 The two modes do **not** share working directory, environment variables, or running
 commands. Opening, hiding, or disconnecting one mode does not stop the other.
+
+The native layout regression checks 960×720, 820×600 and 720×480 effective window
+sizes with titlebar space, a long target/error, and simultaneous Details/Logs.
+These are layout checks, not a guarantee for every monitor DPI or Windows text size.
 
 Each mode reuses its own live connection to the same target. Selecting another
 target asks you to **Disconnect and switch**, showing both container names and IDs;

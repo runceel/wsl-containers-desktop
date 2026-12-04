@@ -108,7 +108,7 @@ public sealed class ContainerWindowTests
                     if (attempt == 1) Assert.AreEqual("unsent", input.Text);
                     input.Text = "unsent";
                     Assert.AreEqual("unsent", runtime.Store.GetSnapshot().CommandText);
-                    Invoke(Find<Button>(window.Content, "ShellWindow_BtnCloseShell")!);
+                    Invoke(Find<Button>(await OpenShellActionsAsync(window.Content), "ShellWindow_BtnCloseShell")!);
                     await UntilAsync(() => closed);
                     input.Text = "detached";
                     Assert.AreEqual("unsent", runtime.Store.GetSnapshot().CommandText);
@@ -176,14 +176,14 @@ public sealed class ContainerWindowTests
         try
         {
             await UntilAsync(() => Find<Button>(logsWindow.Content, "LogsWindow_BtnCloseLogs") is not null &&
-                Find<Button>(shellWindow.Content, "ShellWindow_BtnCloseShell") is not null);
+                Find<Button>(shellWindow.Content, "ShellWindow_BtnShellActions") is not null);
             Invoke(Find<Button>(logsWindow.Content, "LogsWindow_BtnCloseLogs")!);
             await UntilAsync(() => logsClosed);
             Assert.IsFalse(logs.IsShuttingDown);
             Assert.IsFalse(shell.IsShuttingDown);
             Assert.AreEqual(0, service.FollowCancellationCount);
             Assert.AreEqual(0, exec.CloseCount);
-            Invoke(Find<Button>(shellWindow.Content, "ShellWindow_BtnCloseShell")!);
+            Invoke(Find<Button>(await OpenShellActionsAsync(shellWindow.Content), "ShellWindow_BtnCloseShell")!);
             await UntilAsync(() => lifetime.IsShuttingDown);
             Assert.IsFalse(shellClosed);
             Task closing = lifetime.RequestCloseAsync(shellWindow);
@@ -205,6 +205,16 @@ public sealed class ContainerWindowTests
             if (!shellClosed) shellWindow.Close();
         }
     });
+
+    private static async Task<DependencyObject> OpenShellActionsAsync(DependencyObject root)
+    {
+        Button button = Find<Button>(root, "ShellWindow_BtnShellActions")!;
+        var flyout = (Flyout)button.Flyout;
+        Invoke(button);
+        await UntilAsync(() => flyout.IsOpen);
+        await UntilAsync(() => Find<Button>(flyout.Content, "ShellWindow_BtnCloseShell") is not null);
+        return flyout.Content;
+    }
 
     private Window CreateWindow(Func<Window> create)
     {

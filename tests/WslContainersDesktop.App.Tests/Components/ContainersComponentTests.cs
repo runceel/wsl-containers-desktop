@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.Collections.Immutable;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Xml.Linq;
 using Microsoft.UI.Xaml;
@@ -27,6 +28,67 @@ public sealed class ContainersComponentTests
     public TestContext TestContext { get; set; } = null!;
 
     [UITestMethod]
+    public Task Page_ShellWithOtherPanelsAndLongError_KeepsEditorAndTerminalInsideViewport() => RunOnUIThreadAsync(async () =>
+    {
+        var service = new FakeContainerManagementService
+        {
+            DefaultContainers = [Row(ContainerState.Running)],
+            ContainerDetail = ContainerDetailsStateTests.Detail(),
+            ExecSession = new FakeContainerExecSession(),
+        };
+        await using var sessions = new Sessions(service);
+        await sessions.Shell.OpenAsync("a");
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.TargetNamed(new string('n', 160)));
+        await sessions.Details.OpenAsync("a");
+        sessions.Logs.Store.Dispatch(new ContainerLogsAction.Opening("a"));
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.Appended(
+            Enumerable.Range(1, 200).Select(index => $"output {index}").ToImmutableArray()));
+        sessions.Shell.Store.Dispatch(new ContainerShellAction.RequestRejected(string.Concat(Enumerable.Repeat("Long error explanation. ", 100))));
+        Dictionary<string, string> resources = XDocument.Load(Pages.ContainersResourceTests.FindResourcesFile())
+            .Descendants("data").ToDictionary(entry => entry.Attribute("name")!.Value, entry => entry.Element("value")!.Value);
+        using var fixture = new PageFixture(sessions, key => resources[key], showWithoutActivation: true);
+        fixture.Surface.Padding = new Thickness(0, 48, 0, 0);
+        await UntilAsync(() => Find<TextBox>(fixture.Page, "TxtShellCommand") is { ActualHeight: > 0 });
+        foreach ((int width, int height) in new[] { (960, 720), (820, 600), (720, 480) })
+        {
+            fixture.ResizeDips(width, height);
+            fixture.Surface.RequestedTheme = width == 820 ? ElementTheme.Dark : ElementTheme.Light;
+            Find<Expander>(fixture.Page, "ShellAuxiliaryExpander")!.IsExpanded = true;
+            await Task.Delay(60);
+            fixture.Surface.UpdateLayout();
+            foreach (string id in new[] { "TxtShellCommand", "BtnSendShellCommand", "BtnOpenShellWindow" })
+            {
+                FrameworkElement element = Find<FrameworkElement>(fixture.Page, id)!;
+                global::Windows.Foundation.Rect bounds = element.TransformToVisual(fixture.Surface)
+                    .TransformBounds(new(0, 0, element.ActualWidth, element.ActualHeight));
+                TestContext.WriteLine($"{width}x{height}, scale={fixture.Surface.XamlRoot.RasterizationScale}: {id}={bounds}, viewport={fixture.Surface.ActualWidth}x{fixture.Surface.ActualHeight}");
+                Assert.IsTrue(bounds.Width >= 24 && bounds.Height >= 24 && bounds.X >= 0 && bounds.Y >= 0 &&
+                    bounds.Right <= fixture.Surface.ActualWidth + 1 && bounds.Bottom <= fixture.Surface.ActualHeight + 1,
+                    $"{id} must remain fully inside the viewport: {bounds}.");
+                Assert.IsFalse(Ancestors(element).OfType<ScrollViewer>().Any(scroll => scroll.VerticalScrollMode != ScrollMode.Disabled),
+                    "The editor and fixed toolbar must not be descendants of a vertical scroller.");
+            }
+            ListView output = Find<ListView>(fixture.Page, "LstShellOutput")!;
+            Assert.IsGreaterThan(0, output.ActualHeight);
+            ScrollViewer outputScroll = Descendants(output).OfType<ScrollViewer>().First();
+            await UntilAsync(() => outputScroll.ScrollableHeight > 0);
+            TextBox editor = Find<TextBox>(fixture.Page, "TxtShellCommand")!;
+            double editorY = editor.TransformToVisual(fixture.Surface).TransformPoint(default).Y;
+            outputScroll.ChangeView(null, outputScroll.ScrollableHeight, null, true);
+            await UntilAsync(() => outputScroll.VerticalOffset > 0);
+            Assert.AreEqual(editorY, editor.TransformToVisual(fixture.Surface).TransformPoint(default).Y);
+            if (Environment.GetEnvironmentVariable("HAKONEXA_LAYOUT_EVIDENCE_DIRECTORY") is string directory)
+                await fixture.CaptureAsync(System.IO.Path.Combine(directory, $"shell-layout-{width}-{height}.png"));
+        }
+    }, TimeSpan.FromSeconds(15));
+
+    private static IEnumerable<DependencyObject> Ancestors(DependencyObject element)
+    {
+        for (DependencyObject? parent = VisualTreeHelper.GetParent(element); parent is not null; parent = VisualTreeHelper.GetParent(parent))
+            yield return parent;
+    }
+
+    [UITestMethod]
     public Task Page_SimpleAndTerminalTargets_AreIndependentAndSwitchDialogCancelPreservesBoth() => RunOnUIThreadAsync(async () =>
     {
         Container alpha = Row(ContainerState.Running), beta = alpha with { Id = "b", Name = "beta" };
@@ -47,19 +109,20 @@ public sealed class ContainersComponentTests
         {
             await UntilAsync(() => Find<Button>(fixture.Page, "BtnMoreActions_a")?.Flyout is MenuFlyout);
             Button first = Find<Button>(fixture.Page, "BtnMoreActions_a")!;
-            Button second = Find<Button>(fixture.Page, "BtnMoreActions_b")!;
             await InvokeMenuAsync(first, "MenuShell_a", () => sessions.Shell.Store.GetSnapshot().IsConnected);
             await UntilAsync(() => Find<TextBox>(fixture.Page, "TxtShellCommand") is not null);
             Find<TextBox>(fixture.Page, "TxtShellCommand")!.Text = "keep draft";
-            Assert.IsTrue(Find<TextBlock>(fixture.Page, "TxtShellPanelTitle")!.Text.Contains("alpha (a)"));
-            await InvokeMenuAsync(second, "MenuTerminal_b", () => shown == 1);
+            Assert.AreEqual("alpha", Find<TextBlock>(fixture.Page, "TxtShellPanelTitle")!.Text);
+            Assert.HasCount(1, service.OpenExecSessionCalls, "Opening Shell must not connect Terminal.");
+            await terminal.RequestOpenAsync(beta, (_, _) => Task.FromResult(false));
             Assert.AreEqual("b", terminal.Store.GetSnapshot().SelectedId);
             Assert.AreEqual("a", sessions.Shell.Store.GetSnapshot().SelectedId);
             Assert.AreEqual(0, simplePort.CloseCount);
             ContainerShellState before = terminal.Store.GetSnapshot();
             ContentDialog? SwitchDialog() => VisualTreeHelper.GetOpenPopupsForXamlRoot(fixture.Page.XamlRoot)
                 .Select(popup => Find<ContentDialog>(popup.Child, "ShellSwitchConfirmationDialog")).FirstOrDefault(dialog => dialog is not null);
-            await InvokeMenuAsync(first, "MenuTerminal_a", () => SwitchDialog() is not null);
+            Invoke(Find<Button>(fixture.Page, "BtnOpenShellWindow")!);
+            await UntilAsync(() => SwitchDialog() is not null);
             ContentDialog dialog = SwitchDialog()!;
             Assert.AreEqual(ContentDialogButton.Close, dialog.DefaultButton);
             Assert.AreEqual("Disconnect and switch", dialog.PrimaryButtonText);
@@ -69,13 +132,17 @@ public sealed class ContainersComponentTests
             Assert.AreSame(before, terminal.Store.GetSnapshot());
             Assert.AreEqual("keep draft", sessions.Shell.Store.GetSnapshot().CommandText);
             Assert.AreEqual(0, terminalPort.CloseCount);
-            await InvokeMenuAsync(first, "MenuTerminal_a", () => SwitchDialog() is not null);
+            Invoke(Find<Button>(fixture.Page, "BtnOpenShellWindow")!);
+            await UntilAsync(() => SwitchDialog() is not null);
             await PressDialogButtonAsync(SwitchDialog()!, "PrimaryButton");
-            await UntilAsync(() => terminal.Store.GetSnapshot().SelectedId == "a" && shown == 2);
+            await UntilAsync(() => terminal.Store.GetSnapshot().SelectedId == "a" && shown == 1);
             Assert.AreEqual(1, terminalPort.CloseCount);
             Assert.AreEqual(0, simplePort.CloseCount);
             Assert.AreEqual("keep draft", Find<TextBox>(fixture.Page, "TxtShellCommand")!.Text);
-            Invoke(Find<Button>(fixture.Page, "BtnCloseShell")!);
+            Invoke(Find<Button>(fixture.Page, "BtnOpenShellWindow")!);
+            await UntilAsync(() => shown == 2);
+            Assert.HasCount(3, service.OpenExecSessionCalls);
+            Invoke(Find<Button>(await OpenShellActionsAsync(fixture.Page), "BtnCloseShell")!);
             await UntilAsync(() => simplePort.CloseCount == 1);
             Assert.AreEqual(0, replacement.CloseCount);
         }
@@ -100,6 +167,8 @@ public sealed class ContainersComponentTests
         sessions.Logs.Store.Dispatch(new ContainerLogsAction.Opening("a"));
         sessions.Logs.Store.Dispatch(new ContainerLogsAction.Appended(["ERROR one", "ok"]));
         using var fixture = sessions.Mount(confirmStop: _ => Task.FromResult(true));
+        await UntilAsync(() => Find<Expander>(fixture.Host, "ShellAuxiliaryExpander") is not null);
+        Find<Expander>(fixture.Host, "ShellAuxiliaryExpander")!.IsExpanded = true;
         await UntilAsync(() => Find<TextBox>(fixture.Host, "TxtLogSearch") is not null &&
             Find<TextBox>(fixture.Host, "TxtShellCommand") is not null);
         TextBox listSearch = Find<TextBox>(fixture.Host, "TxtContainerSearch")!;
@@ -440,7 +509,10 @@ public sealed class ContainersComponentTests
         await sessions.Logs.OpenAsync("a");
         await sessions.Shell.OpenAsync("a");
         using var fixture = sessions.Mount();
-        await UntilAsync(() => Find<Button>(fixture.Host, "BtnCloseShell") is not null);
+        await UntilAsync(() => Find<Button>(fixture.Host, "BtnShellActions") is not null);
+        Find<Expander>(fixture.Host, "ShellAuxiliaryExpander")!.IsExpanded = true;
+        await UntilAsync(() => Find<Border>(fixture.Host, "BrdDetailPanel") is not null &&
+            Find<Border>(fixture.Host, "BrdLogPanel") is not null);
         var normalStyle = (Style)Application.Current.Resources["WslContainersSurfaceStyle"];
         var accentStyle = (Style)Application.Current.Resources["WslContainersAccentSurfaceStyle"];
         Border[] surfaces = Descendants(fixture.Host).OfType<Border>()
@@ -499,17 +571,16 @@ public sealed class ContainersComponentTests
         await UntilAsync(() => Find<Button>(fixture.Host, "BtnMoreActions_a")?.Flyout is MenuFlyout);
         Button more = Find<Button>(fixture.Host, "BtnMoreActions_a")!;
         MenuFlyout menu = (MenuFlyout)more.Flyout;
-        CollectionAssert.AreEqual(new[] { "MenuDetails_a", "MenuShell_a", "MenuLogs_a", "MenuRestart_a", "MenuDelete_a", "MenuTerminal_a" },
+        CollectionAssert.AreEqual(new[] { "MenuDetails_a", "MenuShell_a", "MenuLogs_a", "MenuRestart_a", "MenuDelete_a" },
             menu.Items.Select(AutomationProperties.GetAutomationId).ToArray());
-        CollectionAssert.AreEqual(new[] { "Details", "Shell", "Logs", "Restart", "Delete", "Terminal" }
+        CollectionAssert.AreEqual(new[] { "Details", "Shell", "Logs", "Restart", "Delete" }
             .Select(name => $"localized:Menu{name}.Text").ToArray(),
             menu.Items.Cast<MenuFlyoutItem>().Select(item => item.Text).ToArray());
         Assert.AreEqual(Visibility.Collapsed, menu.Items[3].Visibility);
         await InvokeMenuAsync(more, "MenuDetails_a", () => service.GetContainerDetailCalls.Count == 1);
         await UntilAsync(() => sessions.Details.Store.GetSnapshot().IsVisible);
         Assert.AreEqual("a", service.GetContainerDetailCalls.Single());
-        await UntilAsync(() => Descendants(fixture.Host).OfType<ScrollViewer>()
-            .Any(view => view.Width == 420 && view.Visibility == Visibility.Visible));
+        await UntilAsync(() => Find<Grid>(fixture.Host, "ContainerPanelsDock") is { Width: 420, Visibility: Visibility.Visible });
         Assert.AreSame(more, Find<Button>(fixture.Host, "BtnMoreActions_a"), "Opening details must retain the row action anchor.");
         await InvokeMenuAsync(more, "MenuLogs_a", () => service.GetContainerLogsCalls.Count == 1);
         await UntilAsync(() => sessions.Logs.Store.GetSnapshot().IsVisible);
@@ -635,6 +706,15 @@ public sealed class ContainersComponentTests
         Descendants(root).OfType<T>().FirstOrDefault(element => AutomationProperties.GetAutomationId(element) == id);
     private static void Invoke(FrameworkElement element) =>
         ((IInvokeProvider)FrameworkElementAutomationPeer.CreatePeerForElement(element).GetPattern(PatternInterface.Invoke)).Invoke();
+    private static async Task<DependencyObject> OpenShellActionsAsync(DependencyObject root)
+    {
+        Button button = Find<Button>(root, "BtnShellActions")!;
+        var flyout = (Flyout)button.Flyout;
+        Invoke(button);
+        await UntilAsync(() => flyout.IsOpen);
+        await UntilAsync(() => Find<Button>(flyout.Content, "BtnCloseShell") is not null);
+        return flyout.Content;
+    }
     private static async Task InvokeMenuAsync(Button button, string id, Func<bool> invoked)
     {
         var menu = (MenuFlyout)button.Flyout;
@@ -685,7 +765,7 @@ public sealed class ContainersComponentTests
         internal ContainersScreenHost Page { get; }
         internal Border Surface { get; } = new();
         internal PageFixture(Sessions sessions, Func<string, string>? resource = null,
-            ContainerShellRuntime? terminal = null, Action? showTerminal = null)
+            ContainerShellRuntime? terminal = null, Action? showTerminal = null, bool showWithoutActivation = false)
         {
             Page = new(sessions.List, sessions.Details, sessions.Logs, sessions.Shell,
                 TableColumnLayoutCatalog.Create(TableLayoutPreset.Containers),
@@ -693,10 +773,36 @@ public sealed class ContainersComponentTests
                 () => { }, showTerminal ?? (() => { }), terminal);
             Surface.Child = Page;
             _window = new Window { Content = Surface };
-            _window.Activate();
-            _window.AppWindow.Hide();
+            if (showWithoutActivation) _window.AppWindow.Show(false);
+            else
+            {
+                _window.Activate();
+                _window.AppWindow.Hide();
+            }
         }
         internal void Resize(int width, int height) => _window.AppWindow.Resize(new(width, height));
+        internal void ResizeDips(int width, int height)
+        {
+            double scale = Surface.XamlRoot.RasterizationScale;
+            Resize((int)(width * scale), (int)(height * scale));
+        }
+        internal async Task CaptureAsync(string path)
+        {
+            var image = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
+            await image.RenderAsync(Surface);
+            byte[] pixels = (await image.GetPixelsAsync()).ToArray();
+            Assert.IsGreaterThan(16, pixels.Distinct().Count(), "A blank capture is not visual evidence.");
+            using var stream = new global::Windows.Storage.Streams.InMemoryRandomAccessStream();
+            global::Windows.Graphics.Imaging.BitmapEncoder encoder = await global::Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(
+                global::Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, stream);
+            encoder.SetPixelData(global::Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                global::Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                (uint)image.PixelWidth, (uint)image.PixelHeight, 96, 96, pixels);
+            await encoder.FlushAsync();
+            stream.Seek(0);
+            using System.IO.FileStream file = System.IO.File.Create(path);
+            await stream.AsStreamForRead().CopyToAsync(file);
+        }
         public void Dispose()
         {
             Page.Dispose();

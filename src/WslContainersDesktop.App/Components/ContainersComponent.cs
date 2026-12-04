@@ -26,6 +26,7 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
     public override Element Render()
     {
         ContainerListState state = UseExternalStore(runtime.Store.Subscribe, runtime.Store.GetSnapshot);
+        bool shellVisible = UseExternalStore(shell.Store.Subscribe, () => shell.Store.GetSnapshot().IsVisible);
         UseEffect(() => () => _search.Dispose(), this);
         var visible = state.VisibleContainers;
         string DisplayState(Container row)
@@ -55,7 +56,7 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
                 ],
                 row => Component<ContainerActionsComponent, ContainerActionsProps>(
                     new(row, state.PendingOperations.GetValueOrDefault(row.Id), runtime, details, logs, shell, resource, confirmDelete,
-                        state.IsBulkRunning, openSimpleShell, openTerminal)),
+                        state.IsBulkRunning, openSimpleShell)),
                 "LstContainers", splitters,
                 splitters.Select(id => resource($"{id}.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name")).ToArray()));
         Element panel = Component<ContainerPanelsComponent, ContainerPanelsProps>(
@@ -67,10 +68,10 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
                             TextBlock(resource("ContainersPageTitle.Text")).AutomationId("TxtPageTitle").ApplyStyle("TitleTextBlockStyle"),
                             TextBlock(resource("ContainersPageDescription.Text")).AutomationId("TxtPageDescription")).Grid(row: 0, column: 1),
                         Button(resource("BtnRefresh.Content"), async () => await runtime.RunFromUiAsync(runtime.RefreshAsync))
-                            .AutomationId("BtnRefresh").VerticalAlignment(VerticalAlignment.Bottom).Grid(row: 0, column: 2))
+                            .AutomationId(shellVisible ? "" : "BtnRefresh").VerticalAlignment(VerticalAlignment.Bottom).Grid(row: 0, column: 2))
                     .Set(grid => grid.ColumnSpacing = 16))
-                    .ApplyStyle("WslContainersSurfaceStyle").Grid(row: 0, column: 0),
-                Grid(columns: [GridSize.Star(), GridSize.Auto, GridSize.Auto], rows: [GridSize.Auto],
+                    .ApplyStyle("WslContainersSurfaceStyle").IsVisible(!shellVisible).Grid(row: 0, column: 0),
+                Grid(columns: [GridSize.Star(), GridSize.Auto, GridSize.Auto, GridSize.Auto], rows: [GridSize.Auto],
                     new TextBoxElement(PlaceholderText: resource("ContainersSearchPlaceholder"))
                         { Header = resource("ContainersSearchLabel") }
                         .AutomationId("TxtContainerSearch").AutomationName(resource("ContainersSearchLabel"))
@@ -89,7 +90,10 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
                             {
                                 if (index >= 0) runtime.Store.Dispatch(new ContainerListAction.SortChanged((ContainerSortOrder)index));
                             }).AutomationId("CmbContainerSort").AutomationName(resource("ContainersSortLabel")))
-                        .Grid(row: 0, column: 2))
+                        .Grid(row: 0, column: 2),
+                    Button(resource("BtnRefresh.Content"), async () => await runtime.RunFromUiAsync(runtime.RefreshAsync))
+                        .AutomationId(shellVisible ? "BtnRefresh" : "").IsVisible(shellVisible)
+                        .VerticalAlignment(VerticalAlignment.Bottom).Grid(row: 0, column: 3))
                     .Set(grid => grid.ColumnSpacing = 8).Grid(row: 1, column: 0),
                 VStack(4,
                     Component<ContainerBulkActionsComponent, ContainerBulkActionsProps>(new(runtime, resource, confirmBulkStop)),
@@ -110,7 +114,8 @@ public sealed class ContainersComponent(ContainerListRuntime runtime, ContainerD
                             .IsVisible(state.IsEmpty).Grid(row: 0, column: 0),
                         panel.Grid(row: 0, column: 1))
                     .Set(grid => grid.ColumnSpacing = 16).Grid(row: 3, column: 0))
-            .Padding(new Thickness(24, 16, 24, 16)).Set(grid => grid.RowSpacing = 16);
+            .Padding(new Thickness(24, shellVisible ? 8 : 16, 24, shellVisible ? 8 : 16))
+            .Set(grid => grid.RowSpacing = shellVisible ? 8 : 16);
     }
 
     private static Element Cell(string text) => TextBlock(text).VerticalAlignment(VerticalAlignment.Center)
@@ -124,14 +129,34 @@ public sealed record ContainerPanelsProps(ContainerDetailsRuntime Details, Conta
 /// <summary>Keeps auxiliary output updates outside the container table's render lifetime.</summary>
 public sealed class ContainerPanelsComponent : Component<ContainerPanelsProps>
 {
+    private readonly AuxiliaryPanelLayout _layout = new();
+
     /// <summary>Builds the fixed-width inline column without owning shared readers.</summary>
     public override Element Render()
     {
+        UseEffect(() => () => _layout.Dispose(), this);
         ContainerDetailsState details = UseExternalStore(Props.Details.Store.Subscribe, Props.Details.Store.GetSnapshot);
         ContainerLogsState logs = UseExternalStore(Props.Logs.Store.Subscribe, Props.Logs.Store.GetSnapshot);
         ContainerShellState shell = UseExternalStore(Props.Shell.Store.Subscribe, Props.Shell.Store.GetSnapshot);
-        return Factories.ScrollViewer(VStack(16,
+        Element auxiliary = Factories.ScrollViewer(VStack(16,
                 Component<ContainerDetailsComponent, ContainerDetailsProps>(new(Props.Details, Props.Resource)),
+                Component<ContainerLogsComponent, ContainerLogsProps>(
+                    new(Props.Logs, Props.Resource, Props.Logs.CloseAsync, Props.OpenLogsWindow))))
+            .Set(view =>
+            {
+                view.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+                _layout.ApplyScroll(view);
+            });
+        return Grid(columns: [GridSize.Star()], rows: [shell.IsVisible ? GridSize.Auto : GridSize.Star(), shell.IsVisible ? GridSize.Star() : GridSize.Px(0)],
+                (shell.IsVisible
+                    ? Expander(Props.Resource("ShellAuxiliaryPanels"), auxiliary, _layout.IsExpanded)
+                        .Set(expander =>
+                        {
+                            expander.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                            _layout.ApplyExpander(expander);
+                        })
+                        .AutomationId("ShellAuxiliaryExpander").IsVisible(details.IsVisible || logs.IsVisible)
+                    : auxiliary).Grid(row: 0, column: 0),
                 Component<ContainerShellComponent, ContainerShellProps>(
                     new(Props.Shell, Props.Resource, Props.Shell.CloseAsync, Props.OpenShellWindow,
                         Props.OpenTerminal is null ? null : () =>
@@ -139,11 +164,89 @@ public sealed class ContainerPanelsComponent : Component<ContainerPanelsProps>
                             ContainerShellState state = Props.Shell.Store.GetSnapshot();
                             return state.SelectedId is { } id ? Props.OpenTerminal(new Container(id, state.SelectedName ?? id,
                                 "", ContainerState.Running, DateTimeOffset.UnixEpoch)) : Task.CompletedTask;
-                        })),
-                Component<ContainerLogsComponent, ContainerLogsProps>(
-                    new(Props.Logs, Props.Resource, Props.Logs.CloseAsync, Props.OpenLogsWindow))))
+                        })).Grid(row: 1, column: 0))
             .Width(420).IsVisible(details.IsVisible || logs.IsVisible || shell.IsVisible)
-            .Set(view => view.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled);
+            .AutomationId("ContainerPanelsDock")
+            .Set(grid => { grid.RowSpacing = 8; _layout.Apply(grid, shell.IsVisible, details.IsVisible || logs.IsVisible); });
+    }
+
+    private sealed class AuxiliaryPanelLayout : IDisposable
+    {
+        private Grid? _grid;
+        private Expander? _expander;
+        private ScrollViewer? _scroll;
+        private bool _shellVisible;
+        private bool _hasAuxiliary;
+        internal bool IsExpanded { get; private set; }
+
+        internal void Apply(Grid grid, bool shellVisible, bool hasAuxiliary)
+        {
+            if (!ReferenceEquals(_grid, grid))
+            {
+                Dispose();
+                _grid = grid;
+                grid.SizeChanged += OnSizeChanged;
+            }
+            _shellVisible = shellVisible;
+            _hasAuxiliary = hasAuxiliary;
+            if (!shellVisible && _expander is not null)
+            {
+                _expander.Expanding -= OnExpanded;
+                _expander.Collapsed -= OnCollapsed;
+                _expander = null;
+            }
+            Update();
+        }
+
+        internal void ApplyScroll(ScrollViewer scroll)
+        {
+            _scroll = scroll;
+            Update();
+        }
+
+        internal void ApplyExpander(Expander expander)
+        {
+            if (!ReferenceEquals(expander, _expander))
+            {
+                if (_expander is not null)
+                {
+                    _expander.Expanding -= OnExpanded;
+                    _expander.Collapsed -= OnCollapsed;
+                }
+                _expander = expander;
+                expander.Expanding += OnExpanded;
+                expander.Collapsed += OnCollapsed;
+            }
+            Update();
+        }
+
+        private void OnExpanded(Expander sender, ExpanderExpandingEventArgs args) => IsExpanded = true;
+        private void OnCollapsed(Expander sender, ExpanderCollapsedEventArgs args) => IsExpanded = false;
+        private void OnSizeChanged(object sender, SizeChangedEventArgs args) => Update();
+        private void Update()
+        {
+            if (_grid is null) return;
+            // Auxiliary panels yield space to the editor, status and a readable output viewport.
+            double height = _shellVisible
+                ? _hasAuxiliary ? Math.Min(160, Math.Max(0, _grid.ActualHeight - 280)) : 0
+                : double.PositiveInfinity;
+            if (_shellVisible && height < 48) height = 0;
+            _grid.RowDefinitions[0].MaxHeight = height;
+            if (_scroll is not null) _scroll.MaxHeight = Math.Max(0, height - 48);
+            if (_expander is not null) _expander.Visibility = height >= 48 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        public void Dispose()
+        {
+            if (_grid is not null) _grid.SizeChanged -= OnSizeChanged;
+            if (_expander is not null)
+            {
+                _expander.Expanding -= OnExpanded;
+                _expander.Collapsed -= OnCollapsed;
+            }
+            _grid = null;
+            _expander = null;
+            _scroll = null;
+        }
     }
 }
 
@@ -151,7 +254,7 @@ public sealed class ContainerPanelsComponent : Component<ContainerPanelsProps>
 public sealed record ContainerActionsProps(Container Row, ContainerRowOperation Operation,
     ContainerListRuntime List, ContainerDetailsRuntime Details, ContainerLogsRuntime Logs, ContainerShellRuntime Shell,
     Func<string, string> Resource, Func<Container, Task<bool>> ConfirmDelete, bool IsBulkRunning = false,
-    Func<Container, Task>? OpenSimpleShell = null, Func<Container, Task>? OpenTerminal = null);
+    Func<Container, Task>? OpenSimpleShell = null);
 
 /// <summary>Owns the small native menu adapter needed to preserve menu-item AutomationIds.</summary>
 public sealed class ContainerActionsComponent : Component<ContainerActionsProps>
@@ -199,9 +302,8 @@ public sealed class ContainerActionsComponent : Component<ContainerActionsProps>
                         Add("MenuLogs", () => Props.Logs.RunFromUiAsync(() => Props.Logs.OpenAsync(Props.Row.Id)));
                         Add("MenuRestart", () => Props.List.RunFromUiAsync(() => Props.List.RestartAsync(Props.Row.Id)));
                         Add("MenuDelete", DeleteAsync);
-                        Add("MenuTerminal", () => Props.OpenTerminal?.Invoke(Props.Row) ?? Task.CompletedTask);
                     }
-                    string[] names = ["MenuDetails", "MenuShell", "MenuLogs", "MenuRestart", "MenuDelete", "MenuTerminal"];
+                    string[] names = ["MenuDetails", "MenuShell", "MenuLogs", "MenuRestart", "MenuDelete"];
                     for (int index = 0; index < names.Length; index++)
                     {
                         MenuFlyoutItem item = _items[index].Item;
@@ -210,7 +312,6 @@ public sealed class ContainerActionsComponent : Component<ContainerActionsProps>
                     }
                     _items[3].Item.Visibility = running && !busy ? Visibility.Visible : Visibility.Collapsed;
                     _items[4].Item.Visibility = stopped && !busy ? Visibility.Visible : Visibility.Collapsed;
-                    _items[5].Item.Visibility = Props.OpenTerminal is null ? Visibility.Collapsed : Visibility.Visible;
                     if (_button is not null && _button != button && _button.Flyout == _menu) _button.Flyout = null;
                     _button = button;
                     button.Flyout = _menu;
