@@ -75,6 +75,10 @@ docs/adr/NNNN-kebab-case-title.md
 | [0022](0022-use-built-in-independent-review.md) | 専用agentを定義せず組み込みagentで独立レビューを行う | Accepted |
 | [0023](0023-adopt-reactor-with-virtualized-winui-tables.md) | Reactorと仮想化WinUI表でPresentationを構築する | Accepted |
 | [0024](0024-bound-container-batches-to-explicit-visible-selection.md) | コンテナー一括操作を明示された可視選択へ限定する | Accepted |
+| [0025](0025-embed-single-persistent-pty-terminal.md) | 単一の永続エミュレーターでPTY端末を埋め込む | Superseded by ADR-0026 |
+| [0026](0026-own-terminal-controller-window-parent.md) | 永続端末のnative親Windowをhost ownerが管理する | Superseded by ADR-0027 |
+| [0027](0027-fix-terminal-to-dedicated-winui-window.md) | 端末を標準WebView2付きの専用Windowへ固定する | Superseded by ADR-0028 |
+| [0028](0028-separate-simple-shell-and-terminal-connections.md) | 簡易シェルとターミナルを独立した接続として提供する | Accepted |
 
 新しいADRを追加したら、この表にも1行追加すること。
 過去ADR本文の廃止済agent/skillへの参照は当時の記録として保持する。

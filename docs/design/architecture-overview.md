@@ -87,6 +87,8 @@ flowchart TB
   （[ADR-0017](../adr/0017-split-containersviewmodel-and-runtime-client-into-focused-components.md)）。
 - `IContainerExecSession`は対話的execセッションの抽象であり、出力チャンクの読み取り、コマンド送信、
   明示的な切断、切断状態を提供する。
+  PTY端末は追加の`IContainerTerminalSession`でraw入力と文字単位resizeを提供する。
+  端末escapeやWinUI/WebView2の具体型をApplicationへ持ち込まない。
 - `IImageManagementService`はPresentation層向けのInboundポートであり、イメージ一覧取得、pull、
   削除を提供する。pull後の一覧更新や削除確認はPresentation層で扱い、Application層はランタイム操作の
   オーケストレーションと入力検証に留める。
@@ -145,9 +147,12 @@ flowchart TB
   `wslc network remove <name>`を呼び出す。削除時は強制削除フラグを付けず、ランタイム側の拒否は
   Application/Presentation層へ伝播する。
 - コンテナ詳細は`wslc container inspect <container-id>`のJSON配列を`ContainerDetail`へ変換する。
-- execシェルは`wslc container exec -i <container-id> /bin/sh`を対話プロセスとして起動する。
-  標準入力はLFでコマンドを終端してフラッシュし、標準出力/標準エラーは行ではなくチャンク単位で
-  読み取る。プロセス終了は通常の切断状態として扱う。
+- 簡易シェルはredirected stdin/stdout/stderrで`wslc container exec -i <container-id> /bin/sh`を起動する。
+  ターミナルとは別execであり、行送信と結果表示に限定する。
+- ターミナルはConPTY上で`wslc container exec -i -t -e TERM=xterm-256color <container-id> /bin/sh`を起動する。
+  container側TTYを要求し、raw UTF-8入出力と文字単位resizeを中継する。
+  native process・pipe・pseudoconsoleの所有と終了待機はInfrastructureに閉じる。
+  プロセス終了後も出力をdrainし、通常切断と失敗を区別する。
 - `IWslcCliRunner.RunAsync`は短時間で終了するCLI呼び出しの標準出力/標準エラーをまとめて取得する。
   `IWslcCliRunner.StreamLinesAsync`は`wslc container logs --since <unix-epoch> --follow`のような長時間実行コマンドの
   stdout/stderrを行単位でストリーミングする。実プロセス起動は`IWslcProcessFactory`/`IWslcProcess`で
@@ -184,8 +189,16 @@ flowchart TB
   画面host、Dashboardの導線、popoutは同じruntimeとimmutable sessionを共有し、
   画面の再生成やrowのrecycleで非同期操作の所有を変えない
   （[ADR-0023](../adr/0023-adopt-reactor-with-virtualized-winui-tables.md)）。
-- 通常の全Window終了はApplication寿命のownerが管理し、最後のnative Windowを閉じる前に
-  UIを解放して全runtimeの終了を待機する。終了失敗の通知とackもWindow寿命内で行う。
+- メインの簡易シェルと専用Windowのターミナルは独立したruntime/sessionを持つ。
+  対象名/短ID/用途を明示し、別対象への接続は現在のexecを終了する前に明示承認を必要とする。
+  ターミナルは標準WinUI WebView2/xterm.jsで操作し、端末を跨Windowで移動しない。
+  他の表示Windowが残る間は非表示/再表示で同じcontrolとVT parserを保持する。
+  execをroute mountから分離し、parser受理待ちの上限付き出力を欠落なく配送する。
+  同梱assetsだけを信頼し、端末出力にnavigationやclipboard権限を与えない
+  （[ADR-0028](../adr/0028-separate-simple-shell-and-terminal-connections.md)）。
+- 通常の全Window終了はApplication寿命のownerが管理し、最後の表示Windowを閉じる前に
+  UIを解放して全runtimeの終了を待機する。非表示端末Windowは最後の表示Windowの終了を妨げない。
+  終了失敗の通知とackもWindow寿命内で行う。
 - イメージ一覧のimmutable shared state・runtime ownerとnative dialogの境界は [`docs/design/images-view.md`](images-view.md) を参照。
 - ボリューム一覧のimmutable shared state・runtime ownerの詳細は [`docs/design/volumes-view.md`](volumes-view.md) を参照。
 - ネットワーク一覧のReactor表示と共有状態の詳細は [`docs/design/networks-view.md`](networks-view.md) を参照。

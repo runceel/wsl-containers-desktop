@@ -7,6 +7,27 @@ namespace WslContainersDesktop.Infrastructure.Tests.Cli;
 public sealed class WslcCliRunnerTests
 {
     [TestMethod]
+    public async Task PipeSession_FirstCommand_WritesExactUtf8WithoutBom()
+    {
+        string executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+            @"WindowsPowerShell\v1.0\powershell.exe");
+        const string script = "$s=[Console]::OpenStandardInput();$b=New-Object System.Collections.Generic.List[byte];"
+            + "do{$v=$s.ReadByte();if($v -ge 0){$b.Add([byte]$v)}}while($v -ge 0 -and $v -ne 10);"
+            + "[Console]::Write([BitConverter]::ToString($b.ToArray()))";
+        var runner = new WslcCliRunner(new WslcProcessFactory(usePseudoConsole: false), executable);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var session = await runner.OpenInteractiveAsync(["-NoProfile", "-NonInteractive", "-Command", script], timeout.Token);
+        try
+        {
+            await session.SendCommandAsync("echo 日本", timeout.Token);
+            var output = new System.Text.StringBuilder();
+            await foreach (string chunk in session.ReadOutputAsync(timeout.Token)) output.Append(chunk);
+            Assert.AreEqual("65-63-68-6F-20-E6-97-A5-E6-9C-AC-0A", output.ToString());
+        }
+        finally { await session.CloseAsync(); }
+    }
+
+    [TestMethod]
     public async Task RunAsync_CommandWritesToStandardOutput_ReturnsExitCodeZeroAndStandardOutput()
     {
         // Arrange
@@ -304,7 +325,21 @@ public sealed class WslcCliRunnerTests
         }
     }
 
-    private sealed class FakeWslcInteractiveProcess(IReadOnlyList<string>? outputChunks = null, int exitCode = 0) : IWslcInteractiveProcess
+    [TestMethod]
+    public async Task OpenInteractiveAsync_StartAndCleanupFail_PreservesStartupFailureAndDisposes()
+    {
+        var startup = new InvalidOperationException("start failed");
+        var process = new FakeWslcInteractiveProcess(startFailure: startup, killFailure: new IOException("kill failed"));
+        var runner = new WslcCliRunner(new FakeWslcProcessFactory(new FakeWslcProcess(), process));
+
+        AggregateException error = await Assert.ThrowsExactlyAsync<AggregateException>(() => runner.OpenInteractiveAsync([]));
+
+        Assert.AreSame(startup, error.InnerExceptions[0]);
+        Assert.IsTrue(process.DisposeCalled);
+    }
+
+    private sealed class FakeWslcInteractiveProcess(IReadOnlyList<string>? outputChunks = null, int exitCode = 0,
+        Exception? startFailure = null, Exception? killFailure = null) : IWslcInteractiveProcess
     {
         public bool StartCalled { get; private set; }
 
@@ -323,6 +358,7 @@ public sealed class WslcCliRunnerTests
         public Task StartAsync(CancellationToken cancellationToken)
         {
             StartCalled = true;
+            if (startFailure is not null) throw startFailure;
             return Task.CompletedTask;
         }
 
@@ -352,6 +388,7 @@ public sealed class WslcCliRunnerTests
         public void Kill()
         {
             KillCalled = true;
+            if (killFailure is not null) throw killFailure;
             HasExited = true;
         }
 

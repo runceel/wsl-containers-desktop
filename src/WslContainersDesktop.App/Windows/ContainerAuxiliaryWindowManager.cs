@@ -42,10 +42,10 @@ public sealed class ContainerAuxiliaryWindowManager
             createWindow: () =>
             {
                 var window = new ShellWindow(shell, requestClose: lifetime.RequestCloseAsync);
-                lifetime.Register(window, window.ReleaseUi);
+                lifetime.Register(window, window.ReleaseUi, retainOnClose: shell.TerminalMode);
                 return window;
             },
-            activateWindow: window => window.Activate(),
+            activateWindow: window => lifetime.Show(window),
             registerClosedHandler: (window, onClosed) => window.Closed += (_, _) => onClosed());
     }
 
@@ -61,13 +61,13 @@ public sealed class ContainerAuxiliaryWindowManager
     }
 
     /// <summary>
-    /// シェルのポップアウトウィンドウを開き、対応するインラインのシェルパネルを非表示にする。
-    /// 既に開いていれば新規に開かず、既存ウィンドウをActivateしてからパネルを非表示にする。
+    /// 同じ端末ウィンドウを再表示し、接続と端末parserを保持する。
     /// </summary>
     public void ShowShellWindow()
     {
         if (_lifetime.IsShuttingDown || _shell.IsShuttingDown) return;
         _shellWindowOpener.ShowOrActivate();
-        _shell.Store.Dispatch(new ContainerShellAction.VisibilityChanged(false));
+        if (!_shell.TerminalMode)
+            _shell.Store.Dispatch(new ContainerShellAction.VisibilityChanged(false));
     }
 }

@@ -1,0 +1,3 @@
+:root { color-scheme: light dark; }
+html, body { height: 100%; margin: 0; overflow: hidden; background: Canvas; color: CanvasText; }
+#terminal { height: 100%; box-sizing: border-box; padding: 8px; background: Canvas; color: CanvasText; }

@@ -17,7 +17,7 @@ internal static class NativeUiTest
         Assert.IsTrue(predicate(), "Expected the mounted UI condition within three seconds. " + diagnostic?.Invoke());
     }
 
-    internal static async Task RunOnUIThreadAsync(Func<Task> action)
+    internal static async Task RunOnUIThreadAsync(Func<Task> action, TimeSpan? timeout = null)
     {
         DispatcherQueue? dispatcher = DispatcherQueue.GetForCurrentThread() ?? UITestMethodAttribute.DispatcherQueue;
         Assert.IsNotNull(dispatcher);
@@ -34,7 +34,7 @@ internal static class NativeUiTest
                 completion.TrySetException(error);
             }
         }));
-        await completion.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await completion.Task.WaitAsync(timeout ?? TimeSpan.FromSeconds(10));
     }
 
     internal static IEnumerable<DependencyObject> Descendants(DependencyObject root)

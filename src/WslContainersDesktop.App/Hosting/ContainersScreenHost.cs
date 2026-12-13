@@ -24,7 +24,7 @@ public sealed class ContainersScreenHost : ContentControl, IDisposable
     /// <summary>Creates native interop using shared sessions and column widths.</summary>
     public ContainersScreenHost(ContainerListRuntime runtime, ContainerDetailsRuntime details,
         ContainerLogsRuntime logs, ContainerShellRuntime shell, TableColumnLayout layout,
-        Func<string, string> resource, Action openLogsWindow, Action openShellWindow)
+        Func<string, string> resource, Action openLogsWindow, Action openShellWindow, ContainerShellRuntime? terminal = null)
     {
         _runtime = runtime;
         _resource = resource;
@@ -32,8 +32,40 @@ public sealed class ContainersScreenHost : ContentControl, IDisposable
         VerticalContentAlignment = VerticalAlignment.Stretch;
         Content = _host;
         _host.Mount(new ContainersComponent(runtime, details, logs, shell, layout, resource, ConfirmDeleteAsync,
-            openLogsWindow, openShellWindow, ConfirmBulkStopAsync));
+            openLogsWindow, openShellWindow, ConfirmBulkStopAsync,
+            row => OpenShellAsync(shell, row),
+            terminal is null ? null : row => OpenShellAsync(terminal, row, openShellWindow)));
         Loaded += ContainersPage_Loaded;
+    }
+
+    private Task OpenShellAsync(ContainerShellRuntime runtime, Container row, Action? showWindow = null) =>
+        runtime.RunFromUiAsync(async () =>
+        {
+            ContainerShellState before = runtime.Store.GetSnapshot();
+            bool accepted = await runtime.RequestOpenAsync(row,
+                (current, next) => ConfirmShellSwitchAsync(runtime.TerminalMode, current, next));
+            if (!_disposed && (accepted || !ReferenceEquals(before, runtime.Store.GetSnapshot())))
+                showWindow?.Invoke();
+        });
+
+    private async Task<bool> ConfirmShellSwitchAsync(bool terminalMode, ContainerShellState current, Container next)
+    {
+        if (_disposed || _dialog is not null) return false;
+        string mode = _resource(terminalMode ? "TerminalModeName" : "SimpleShellModeName");
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = string.Format(_resource("ShellSwitchTitle"), mode),
+            Content = string.Format(_resource("ShellSwitchMessage"),
+                current.SelectedName ?? _resource("ShellUnnamedTarget"), current.SelectedId, next.Name, next.Id, mode),
+            PrimaryButtonText = _resource("ShellSwitchConfirm"),
+            CloseButtonText = _resource("DeleteConfirmationDialog_CloseButtonText"),
+            DefaultButton = ContentDialogButton.Close,
+        };
+        AutomationProperties.SetAutomationId(dialog, "ShellSwitchConfirmationDialog");
+        _dialog = dialog;
+        try { return await dialog.ShowAsync() == ContentDialogResult.Primary && !_disposed; }
+        finally { _dialog = null; }
     }
 
     /// <summary>Releases terminal UI subscriptions without stopping shared work.</summary>

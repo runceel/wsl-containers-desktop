@@ -19,6 +19,26 @@ namespace WslContainersDesktop_App_Tests.Windows;
 [DoNotParallelize]
 public sealed class ContainerWindowTests
 {
+    [UITestMethod]
+    public Task TerminalTitle_TargetChanges_UpdatesNativeTitleAndTitlebarAndDetachesOnRelease() => RunOnUIThreadAsync(async () =>
+    {
+        var runtime = new ContainerShellRuntime(new FakeContainerManagementService(), terminalMode: true);
+        using var resources = new ThemeResourceFixture();
+        var window = new ShellWindow(runtime, key => key == "TerminalModeName" ? "Terminal" : key);
+        try
+        {
+            runtime.Store.Dispatch(new ContainerShellAction.Opening("1234567890123456", "alpha"));
+            Assert.AreEqual("alpha (123456789012) — Terminal — Hakonexa", window.Title);
+            Assert.AreEqual(window.Title, Descendants(window.Content).OfType<TitleBar>().Single().Title);
+            runtime.Store.Dispatch(new ContainerShellAction.Opening("short", "beta"));
+            Assert.AreEqual("beta (short) — Terminal — Hakonexa", window.Title);
+            window.ReleaseUi();
+            runtime.Store.Dispatch(new ContainerShellAction.TargetNamed("detached"));
+            Assert.AreEqual("beta (short) — Terminal — Hakonexa", window.Title);
+        }
+        finally { window.Close(); await runtime.ShutdownAsync(); }
+    });
+
     public TestContext TestContext { get; set; } = null!;
     [UITestMethod]
     public Task LogsWindow_CloseAndReopen_PreservesReaderOutputTitlebarAndLoadedDpiResize() => RunOnUIThreadAsync(async () =>
@@ -88,7 +108,7 @@ public sealed class ContainerWindowTests
                     if (attempt == 1) Assert.AreEqual("unsent", input.Text);
                     input.Text = "unsent";
                     Assert.AreEqual("unsent", runtime.Store.GetSnapshot().CommandText);
-                    Invoke(Find<Button>(window.Content, "ShellWindow_BtnCloseShell")!);
+                    Invoke(Find<Button>(await OpenShellActionsAsync(window.Content), "ShellWindow_BtnCloseShell")!);
                     await UntilAsync(() => closed);
                     input.Text = "detached";
                     Assert.AreEqual("unsent", runtime.Store.GetSnapshot().CommandText);
@@ -156,14 +176,14 @@ public sealed class ContainerWindowTests
         try
         {
             await UntilAsync(() => Find<Button>(logsWindow.Content, "LogsWindow_BtnCloseLogs") is not null &&
-                Find<Button>(shellWindow.Content, "ShellWindow_BtnCloseShell") is not null);
+                Find<Button>(shellWindow.Content, "ShellWindow_BtnShellActions") is not null);
             Invoke(Find<Button>(logsWindow.Content, "LogsWindow_BtnCloseLogs")!);
             await UntilAsync(() => logsClosed);
             Assert.IsFalse(logs.IsShuttingDown);
             Assert.IsFalse(shell.IsShuttingDown);
             Assert.AreEqual(0, service.FollowCancellationCount);
             Assert.AreEqual(0, exec.CloseCount);
-            Invoke(Find<Button>(shellWindow.Content, "ShellWindow_BtnCloseShell")!);
+            Invoke(Find<Button>(await OpenShellActionsAsync(shellWindow.Content), "ShellWindow_BtnCloseShell")!);
             await UntilAsync(() => lifetime.IsShuttingDown);
             Assert.IsFalse(shellClosed);
             Task closing = lifetime.RequestCloseAsync(shellWindow);
@@ -185,6 +205,16 @@ public sealed class ContainerWindowTests
             if (!shellClosed) shellWindow.Close();
         }
     });
+
+    private static async Task<DependencyObject> OpenShellActionsAsync(DependencyObject root)
+    {
+        Button button = Find<Button>(root, "ShellWindow_BtnShellActions")!;
+        var flyout = (Flyout)button.Flyout;
+        Invoke(button);
+        await UntilAsync(() => flyout.IsOpen);
+        await UntilAsync(() => Find<Button>(flyout.Content, "ShellWindow_BtnCloseShell") is not null);
+        return flyout.Content;
+    }
 
     private Window CreateWindow(Func<Window> create)
     {

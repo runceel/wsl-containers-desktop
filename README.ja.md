@@ -31,6 +31,26 @@ WinUI / .NET デスクトップアプリケーションです。新しい **WSL 
 [`docs/reference/wsl-containers-platform.md`](docs/reference/wsl-containers-platform.md)
 を参照してください。
 
+## コンテナー端末
+
+Shellは既存の`wslc` backendを維持し、`exec -it`のコンテナーTTY、ConPTY、
+ローカル同梱xterm.jsで表示します。**Microsoft Edge WebView2 Evergreen Runtime**が必要です。
+不足時は明示的にエラーを表示し、旧入力欄へ無言で切り替えません。CDNやNode.js runtimeは不要です。
+renderer/runtime異常時はexecを切断します。原因を解消してアプリを再起動してから再接続してください。
+
+端末面へ直接入力し、矢印・Tab・履歴はコンテナー内shellが扱います。
+Ctrl+Cは割込み、Ctrl+DはEOF、Ctrl+Shift+Cは選択範囲のコピー、
+Ctrl+Shift+Vは確認付き貼付け、Ctrl+Shift+Escapeは端末からのフォーカス移動です。
+inlineとpopoutは同じ端末を共有します。popoutを閉じてもexecは維持し、
+**Close shell**で切断します。アプリはコマンド履歴を記録しませんが、
+shell自身がコンテナー内に保存する可能性があります。
+
+固定版xterm.js/fit addonとMITライセンスは
+`src\WslContainersDesktop.App\Terminal\vendor`へcommitし、MSIXへ同梱します。
+通常の.NETビルドはoffline assetsを使います。依存変更をレビューした上で更新する場合は
+`src\WslContainersDesktop.App\Terminal`で`npm ci --ignore-scripts`、
+`node vendor.mjs`を実行し、lockfile・assets・ライセンスを一緒に更新します。
+
 ## アーキテクチャ
 
 クリーンアーキテクチャを意識した4層構成を採用しています。

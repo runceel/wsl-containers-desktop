@@ -23,6 +23,7 @@ public sealed partial class LogsWindow : Window
     private const int DefaultWidthInDips = 1000;
     private const int DefaultHeightInDips = 700;
     private bool _uiReleased;
+    private readonly WindowCaptionTheme _captionTheme;
 
     /// <summary>Creates a native host for the shared log reader.</summary>
     public LogsWindow(ContainerLogsRuntime runtime, Func<string, string>? resource = null,
@@ -39,6 +40,7 @@ public sealed partial class LogsWindow : Window
         SetTitleBar(LogsWindowTitleBar);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         AppWindow.SetIcon("Assets/AppIcon.ico");
+        _captionTheme = new(AppWindow.TitleBar, LogsWindowTitleBar);
 
         // DPIスケールはXamlRootが確定してからでないと取得できない。Activatedイベントは
         // ウィンドウ再生成時(閉じて再度開いたとき)にXamlRoot確立前に発火することがあり、
@@ -72,6 +74,7 @@ public sealed partial class LogsWindow : Window
     {
         if (_uiReleased) return;
         _uiReleased = true;
+        _captionTheme.Dispose();
         RootGrid.Loaded -= LogsWindow_RootGrid_Loaded;
         ContentHost.Dispose();
     }

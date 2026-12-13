@@ -6,11 +6,13 @@ namespace WslContainersDesktop.Infrastructure.Cli;
 /// <summary>
 /// <see cref="IWslcInteractiveProcess"/> を利用するコンテナexecセッション。
 /// </summary>
-public sealed class WslcContainerExecSession(IWslcInteractiveProcess process) : IContainerExecSession
+public sealed class WslcContainerExecSession(IWslcInteractiveProcess process) : IContainerTerminalSession
 {
     private bool _closed;
+    private readonly object _closeGate = new();
+    private Task? _close;
 
-    public bool IsClosed => _closed || process.HasExited;
+    public bool IsClosed => _closed;
 
     public async IAsyncEnumerable<string> ReadOutputAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
@@ -28,16 +30,36 @@ public sealed class WslcContainerExecSession(IWslcInteractiveProcess process) : 
         await process.FlushInputAsync(cancellationToken);
     }
 
+    /// <inheritdoc />
+    public async Task WriteInputAsync(string input, CancellationToken cancellationToken = default)
+    {
+        await process.WriteInputAsync(input, cancellationToken).ConfigureAwait(false);
+        await process.FlushInputAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public Task ResizeAsync(int columns, int rows, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (process is not IWslcTerminalProcess terminal)
+            throw new NotSupportedException("This session does not provide a terminal.");
+        terminal.Resize(columns, rows);
+        return Task.CompletedTask;
+    }
+
     public Task CloseAsync(CancellationToken cancellationToken = default)
     {
-        if (_closed)
-        {
-            return Task.CompletedTask;
-        }
+        lock (_closeGate) { return _close ??= CloseCoreAsync(); }
+    }
 
-        process.Kill();
-        process.Dispose();
-        _closed = true;
-        return Task.CompletedTask;
+    private async Task CloseCoreAsync()
+    {
+        try
+        {
+            if (process is IWslcTerminalProcess terminal)
+                await terminal.CloseAsync().ConfigureAwait(false);
+            else process.Kill();
+        }
+        finally { process.Dispose(); _closed = true; }
     }
 }

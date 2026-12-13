@@ -15,7 +15,8 @@ public sealed class ContainerAuxiliaryWindowManagerSourceTests
         // Assert: LogsWindow/ShellWindowはContainersPageのNavigateのたびに参照が切れないよう、
         // アプリケーションライフタイムのSingletonとして登録されている必要がある
         // (rubber-duckレビュー指摘: ウィンドウ参照をページのフィールドで持つと追跡が切れる)。
-        StringAssert.Contains(sourceText, "services.AddSingleton<ContainerAuxiliaryWindowManager>();");
+        StringAssert.Contains(sourceText, "services.AddSingleton(provider => new ContainerAuxiliaryWindowManager(");
+        StringAssert.Contains(sourceText, "provider.GetRequiredKeyedService<ContainerShellRuntime>(\"terminal\")");
     }
 
     [TestMethod]
@@ -32,7 +33,7 @@ public sealed class ContainerAuxiliaryWindowManagerSourceTests
     }
 
     [TestMethod]
-    public void ContainerAuxiliaryWindowManager_ShowLogsAndShellWindows_HidesMatchingInlinePanelsAfterPopOutIsShown()
+    public void ContainerAuxiliaryWindowManager_ShowLogsAndLegacyShell_HidesMatchingInlinePanelAfterPopOutIsShown()
     {
         // Arrange
         var sourceText = ReadRepositorySourceFile(@"src\WslContainersDesktop.App\Windows\ContainerAuxiliaryWindowManager.cs");
@@ -46,6 +47,7 @@ public sealed class ContainerAuxiliaryWindowManagerSourceTests
             sourceText,
             "_shellWindowOpener.ShowOrActivate();",
             "_shell.Store.Dispatch(new ContainerShellAction.VisibilityChanged(false));");
+        StringAssert.Contains(sourceText, "if (!_shell.TerminalMode)");
     }
 
     private static void AssertShowCallPrecedesHideCall(string sourceText, string showCall, string hideCall)

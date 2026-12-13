@@ -40,6 +40,8 @@
   <ItemGroup>
     <Content Include="Assets\*.png" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\AppIcon.ico" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Terminal\index.html;Terminal\terminal.css;Terminal\terminal.js;Terminal\vendor\*"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
